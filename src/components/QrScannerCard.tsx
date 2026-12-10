@@ -161,27 +161,21 @@ export function QrScannerCard({
         return;
       }
 
-      if (!gps) {
-        setScanError('Koordinat GPS belum ditemukan. Pastikan izin GPS aktif lalu coba lagi.');
-        processingRef.current = false;
-        return;
-      }
-
-      const distanceMeters = calculateDistanceMeters(
-        gps.latitude,
-        gps.longitude,
-        matchedWorkplace.latitude,
-        matchedWorkplace.longitude
-      );
-      const isGpsValid = distanceMeters <= matchedWorkplace.radiusMeters;
-
-      if (matchedWorkplace.requireGpsRadius && !isGpsValid) {
-        setScanError(
-          `Lokasi Anda berjarak ${distanceMeters} m dari ${matchedWorkplace.name} (batas radius ${matchedWorkplace.radiusMeters} m). Silakan mendekat ke area kerja.`
-        );
-        processingRef.current = false;
-        return;
-      }
+      const hasGps = !!gps;
+      const distanceMeters = hasGps
+        ? calculateDistanceMeters(
+            gps.latitude,
+            gps.longitude,
+            matchedWorkplace.latitude,
+            matchedWorkplace.longitude
+          )
+        : 0;
+      const isGpsValid = hasGps
+        ? distanceMeters <= matchedWorkplace.radiusMeters
+        : false;
+      const latToSave = hasGps ? gps.latitude : 0;
+      const lngToSave = hasGps ? gps.longitude : 0;
+      const accToSave = hasGps ? Math.round(gps.accuracy) : 0;
 
       setSubmitting(true);
       await stopCamera();
@@ -193,6 +187,10 @@ export function QrScannerCard({
       const timeStr = formatTimeHHmm(scanTime);
       const docId = `${employee.uid}_${dateKey}`;
       const recordPath = 'attendanceRecords';
+
+      const gpsLabel = hasGps
+        ? `jarak GPS ${distanceMeters} m${isGpsValid ? '' : ' (di luar radius)'}`
+        : 'tanpa koordinat GPS';
 
       if (mode === 'clock_in') {
         const lateMinutes = calculateLateMinutes(
@@ -214,9 +212,9 @@ export function QrScannerCard({
           status: 'clocked_in' as const,
           clockInAt: serverTimestamp(),
           clockInTimeStr: timeStr,
-          clockInLat: gps.latitude,
-          clockInLng: gps.longitude,
-          clockInAccuracyMeters: Math.round(gps.accuracy),
+          clockInLat: latToSave,
+          clockInLng: lngToSave,
+          clockInAccuracyMeters: accToSave,
           clockInDistanceMeters: distanceMeters,
           clockInGpsValid: isGpsValid,
           clockInQrVerified: true,
@@ -232,7 +230,7 @@ export function QrScannerCard({
           handleFirestoreError(err, OperationType.CREATE, `${recordPath}/${docId}`);
         }
 
-        const msg = `Absen Masuk tercatat pukul ${timeStr} di ${matchedWorkplace.name} (jarak GPS ${distanceMeters} m${lateMinutes > 0 ? `, terlambat ${lateMinutes} mnt` : ', tepat waktu'}).`;
+        const msg = `Absen Masuk tercatat pukul ${timeStr} di ${matchedWorkplace.name} (${gpsLabel}${lateMinutes > 0 ? `, terlambat ${lateMinutes} mnt` : ', tepat waktu'}).`;
         setSuccessReceipt(msg);
         onScanCompleted(msg);
       } else if (mode === 'clock_out' && todayRecord) {
@@ -256,9 +254,9 @@ export function QrScannerCard({
           status: 'completed' as const,
           clockOutAt: serverTimestamp(),
           clockOutTimeStr: timeStr,
-          clockOutLat: gps.latitude,
-          clockOutLng: gps.longitude,
-          clockOutAccuracyMeters: Math.round(gps.accuracy),
+          clockOutLat: latToSave,
+          clockOutLng: lngToSave,
+          clockOutAccuracyMeters: accToSave,
           clockOutDistanceMeters: distanceMeters,
           clockOutGpsValid: isGpsValid,
           clockOutQrVerified: true,
@@ -280,7 +278,7 @@ export function QrScannerCard({
           metrics.overtimeMinutes > 0
             ? ` · Lembur ${formatMinutesToHoursText(metrics.overtimeMinutes)} (${formatRupiah(metrics.overtimePay)})`
             : ' · Tanpa lembur';
-        const msg = `Absen Pulang tercatat pukul ${timeStr} · Total kerja ${formatMinutesToHoursText(metrics.workMinutes)}${otInfo}.`;
+        const msg = `Absen Pulang tercatat pukul ${timeStr} (${gpsLabel}) · Total kerja ${formatMinutesToHoursText(metrics.workMinutes)}${otInfo}.`;
         setSuccessReceipt(msg);
         onScanCompleted(msg);
       }
@@ -632,19 +630,19 @@ export function QrScannerCard({
           )}
 
           {(gpsError || permissionState === 'denied') && (
-            <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 space-y-2">
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2">
               <p className="font-semibold">
-                {gpsError || 'Izin lokasi diblokir pada perangkat/browser ini.'}
+                Lokasi GPS belum aktif — scan QR tetap diizinkan tanpa blokir.
               </p>
-              <p className="text-red-700 leading-relaxed">
+              <p className="text-amber-800 leading-relaxed">
                 {getDeviceLocationHelpText(deviceKind, inIframe)}
               </p>
               <button
                 type="button"
                 onClick={requestGps}
-                className="min-h-[36px] px-3 py-1.5 bg-red-700 text-white font-medium rounded-lg hover:bg-red-800 cursor-pointer whitespace-nowrap"
+                className="min-h-[36px] px-3 py-1.5 bg-amber-700 text-white font-medium rounded-lg hover:bg-amber-800 cursor-pointer whitespace-nowrap"
               >
-                Coba Izinkan Lokasi Lagi
+                Aktifkan GPS (Opsional)
               </button>
             </div>
           )}
@@ -676,13 +674,13 @@ export function QrScannerCard({
                         <>
                           <p
                             className={`text-xs font-mono-tabular font-semibold ${
-                              inside ? 'text-emerald-700' : 'text-red-600'
+                              inside ? 'text-emerald-700' : 'text-amber-700'
                             }`}
                           >
                             {dist} m
                           </p>
                           <p className="text-[11px] text-slate-500">
-                            {inside ? 'Dalam area' : 'Di luar area'}
+                            {inside ? 'Dalam area' : 'Luar radius (tetap bisa scan)'}
                           </p>
                         </>
                       ) : (

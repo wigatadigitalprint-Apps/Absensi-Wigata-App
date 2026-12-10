@@ -327,17 +327,42 @@ export function MonthlyRecapView({
                           </span>
                         )}
                       </div>
-                      <div className="text-xs text-slate-500">
-                        QR OK · {r.clockInDistanceMeters} m ({r.clockInGpsValid ? 'Valid' : 'Luar Radius'})
-                      </div>
+                      {(() => {
+                        const hasInGps = !(
+                          r.clockInLat === 0 &&
+                          r.clockInLng === 0 &&
+                          !r.clockInGpsValid
+                        );
+                        return (
+                          <div className="text-xs text-slate-500">
+                            {hasInGps
+                              ? `QR OK · ${r.clockInDistanceMeters} m (${r.clockInGpsValid ? 'Valid' : 'Luar Radius'})`
+                              : 'QR OK · Tanpa GPS'}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="py-3 px-4 font-mono-tabular">
                       {r.status === 'completed' ? (
                         <>
                           <div className="font-semibold text-slate-900">{r.clockOutTimeStr}</div>
-                          <div className="text-xs text-slate-500">
-                            QR OK · {r.clockOutDistanceMeters ?? 0} m ({r.clockOutGpsValid ? 'Valid' : 'Luar Radius'})
-                          </div>
+                          {(() => {
+                            const hasOutGps =
+                              r.clockOutLat !== undefined &&
+                              r.clockOutLng !== undefined &&
+                              !(
+                                r.clockOutLat === 0 &&
+                                r.clockOutLng === 0 &&
+                                !r.clockOutGpsValid
+                              );
+                            return (
+                              <div className="text-xs text-slate-500">
+                                {hasOutGps
+                                  ? `QR OK · ${r.clockOutDistanceMeters ?? 0} m (${r.clockOutGpsValid ? 'Valid' : 'Luar Radius'})`
+                                  : 'QR OK · Tanpa GPS'}
+                              </div>
+                            );
+                          })()}
                         </>
                       ) : (
                         <span className="text-xs text-amber-700 font-sans font-medium">

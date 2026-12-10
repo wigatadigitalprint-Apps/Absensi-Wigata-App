@@ -83,7 +83,7 @@ const DEFAULT_FORM: WorkplaceFormState = {
   overtimeThresholdMinutes: '15',
   overtimeHourlyRate: '25000',
   overtimeMode: 'depnaker',
-  requireGpsRadius: true,
+  requireGpsRadius: false,
   isActive: true,
 };
 
@@ -319,7 +319,7 @@ export function WorkplaceQrManager({
         overtimeThresholdMinutes: 15,
         overtimeHourlyRate: 25000,
         overtimeMode: 'depnaker' as OvertimeMode,
-        requireGpsRadius: true,
+        requireGpsRadius: false,
         isActive: true,
         createdBy: currentUserUid,
         createdAt: serverTimestamp(),
@@ -667,7 +667,7 @@ export function WorkplaceQrManager({
                 onChange={(e) => setForm({ ...form, requireGpsRadius: e.target.checked })}
                 className="w-4 h-4 rounded border-slate-300 text-blue-700"
               />
-              <span>Tolak scan jika di luar radius GPS kantor</span>
+              <span>Tandai catatan luar radius (scan tetap diizinkan)</span>
             </label>
 
             <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">

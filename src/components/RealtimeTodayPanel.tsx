@@ -107,12 +107,23 @@ export function RealtimeTodayPanel({
                   </td>
                   <td className="py-2.5 px-4 text-xs text-slate-600">
                     <p className="font-medium text-slate-800">{r.workplaceName}</p>
-                    <p className="font-mono-tabular flex items-center gap-1 text-slate-500 mt-0.5">
-                      <MapPin className="w-3 h-3 shrink-0" />
-                      <span>
-                        {r.clockInDistanceMeters} m ({r.clockInGpsValid ? 'Valid' : 'Luar Radius'})
-                      </span>
-                    </p>
+                    {(() => {
+                      const hasInGps = !(
+                        r.clockInLat === 0 &&
+                        r.clockInLng === 0 &&
+                        !r.clockInGpsValid
+                      );
+                      return (
+                        <p className="font-mono-tabular flex items-center gap-1 text-slate-500 mt-0.5">
+                          <MapPin className="w-3 h-3 shrink-0" />
+                          <span>
+                            {hasInGps
+                              ? `${r.clockInDistanceMeters} m (${r.clockInGpsValid ? 'Valid' : 'Luar Radius'})`
+                              : 'Tanpa GPS'}
+                          </span>
+                        </p>
+                      );
+                    })()}
                   </td>
                   <td className="py-2.5 px-4 font-mono-tabular">
                     <span className="font-semibold text-slate-900">{r.clockInTimeStr}</span>

@@ -117,7 +117,7 @@ export function GpsRadarMap({ gps, workplace }: GpsRadarMapProps) {
           <span className="truncate">
             {gps
               ? `${gps.latitude.toFixed(6)}, ${gps.longitude.toFixed(6)}`
-              : 'Menunggu sinyal GPS...'}
+              : 'GPS belum aktif (scan QR tetap bisa)'}
           </span>
           {gps && (
             <span className="text-slate-400 whitespace-nowrap shrink-0">
@@ -137,7 +137,7 @@ export function GpsRadarMap({ gps, workplace }: GpsRadarMapProps) {
         {distanceMeters !== null && (
           <span
             className={`font-mono-tabular font-medium whitespace-nowrap shrink-0 ${
-              isInsideRadius ? 'text-emerald-400' : 'text-red-400'
+              isInsideRadius ? 'text-emerald-400' : 'text-amber-400'
             }`}
           >
             Jarak: {distanceMeters} m ({isInsideRadius ? 'Dalam Radius' : 'Di Luar Radius'})

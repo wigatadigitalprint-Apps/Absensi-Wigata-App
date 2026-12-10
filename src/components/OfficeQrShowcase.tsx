@@ -107,7 +107,7 @@ export function OfficeQrShowcase({
         overtimeThresholdMinutes: 15,
         overtimeHourlyRate: 25000,
         overtimeMode: 'depnaker',
-        requireGpsRadius: true,
+        requireGpsRadius: false,
         isActive: true,
         createdBy: currentUserUid,
         createdAt: serverTimestamp(),

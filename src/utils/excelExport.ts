@@ -110,35 +110,75 @@ export function exportAttendanceExcel(params: {
 
   // Sheet 3: Log Absensi Harian (QR & GPS)
   const sortedDaily = [...dailyRecords].sort((a, b) => b.dateKey.localeCompare(a.dateKey));
-  const dailyRows = sortedDaily.map((r, index) => ({
-    No: index + 1,
-    Tanggal: r.dateKey,
-    Minggu: r.weekKey,
-    'ID Karyawan': r.employeeCode,
-    'Nama Karyawan': r.employeeName,
-    Divisi: r.department,
-    'Lokasi Kantor': r.workplaceName,
-    'Jam Masuk': r.clockInTimeStr,
-    'QR Masuk': r.clockInQrVerified ? 'Terverifikasi' : 'Tidak',
-    'GPS Masuk': `${r.clockInLat.toFixed(6)}, ${r.clockInLng.toFixed(6)}`,
-    'Jarak Masuk (m)': r.clockInDistanceMeters,
-    'Status Radius Masuk': r.clockInGpsValid ? 'Dalam Radius' : 'Di Luar Radius',
-    'Terlambat (Menit)': r.lateMinutes,
-    'Jam Pulang': r.clockOutTimeStr || '-',
-    'QR Pulang': r.status === 'completed' ? (r.clockOutQrVerified ? 'Terverifikasi' : 'Tidak') : '-',
-    'GPS Pulang':
-      r.clockOutLat !== undefined && r.clockOutLng !== undefined
-        ? `${r.clockOutLat.toFixed(6)}, ${r.clockOutLng.toFixed(6)}`
-        : '-',
-    'Jarak Pulang (m)': r.clockOutDistanceMeters ?? '-',
-    'Status Radius Pulang':
-      r.status === 'completed' ? (r.clockOutGpsValid ? 'Dalam Radius' : 'Di Luar Radius') : '-',
-    'Total Kerja (Jam)': r.workMinutes ? Number(formatMinutesToDecimalHours(r.workMinutes)) : 0,
-    'Lembur (Jam)': r.overtimeMinutes ? Number(formatMinutesToDecimalHours(r.overtimeMinutes)) : 0,
-    'Upah Lembur (Rp)': r.overtimePay || 0,
-    Status: r.status === 'completed' ? 'Selesai' : 'Sedang Bekerja',
-    Catatan: r.notes || '',
-  }));
+  const dailyRows = sortedDaily.map((r, index) => {
+    const hasInGps = !(
+      r.clockInLat === 0 &&
+      r.clockInLng === 0 &&
+      !r.clockInGpsValid
+    );
+    const hasOutGps =
+      r.clockOutLat !== undefined &&
+      r.clockOutLng !== undefined &&
+      !(r.clockOutLat === 0 && r.clockOutLng === 0 && !r.clockOutGpsValid);
+
+    return {
+      No: index + 1,
+      Tanggal: r.dateKey,
+      Minggu: r.weekKey,
+      'ID Karyawan': r.employeeCode,
+      'Nama Karyawan': r.employeeName,
+      Divisi: r.department,
+      'Lokasi Kantor': r.workplaceName,
+      'Jam Masuk': r.clockInTimeStr,
+      'QR Masuk': r.clockInQrVerified ? 'Terverifikasi' : 'Tidak',
+      'GPS Masuk': hasInGps
+        ? `${r.clockInLat.toFixed(6)}, ${r.clockInLng.toFixed(6)}`
+        : 'Tanpa GPS',
+      'Jarak Masuk (m)': hasInGps ? r.clockInDistanceMeters : '-',
+      'Status Radius Masuk': hasInGps
+        ? r.clockInGpsValid
+          ? 'Dalam Radius'
+          : 'Di Luar Radius'
+        : 'Tanpa GPS',
+      'Terlambat (Menit)': r.lateMinutes,
+      'Jam Pulang': r.clockOutTimeStr || '-',
+      'QR Pulang':
+        r.status === 'completed'
+          ? r.clockOutQrVerified
+            ? 'Terverifikasi'
+            : 'Tidak'
+          : '-',
+      'GPS Pulang':
+        r.status === 'completed'
+          ? hasOutGps && r.clockOutLat !== undefined && r.clockOutLng !== undefined
+            ? `${r.clockOutLat.toFixed(6)}, ${r.clockOutLng.toFixed(6)}`
+            : 'Tanpa GPS'
+          : '-',
+      'Jarak Pulang (m)':
+        r.status === 'completed'
+          ? hasOutGps
+            ? (r.clockOutDistanceMeters ?? '-')
+            : '-'
+          : '-',
+      'Status Radius Pulang':
+        r.status === 'completed'
+          ? hasOutGps
+            ? r.clockOutGpsValid
+              ? 'Dalam Radius'
+              : 'Di Luar Radius'
+            : 'Tanpa GPS'
+          : '-',
+      'Total Kerja (Jam)': r.workMinutes
+        ? Number(formatMinutesToDecimalHours(r.workMinutes))
+        : 0,
+      'Lembur (Jam)': r.overtimeMinutes
+        ? Number(formatMinutesToDecimalHours(r.overtimeMinutes))
+        : 0,
+      'Upah Lembur (Rp)': r.overtimePay || 0,
+      Status: r.status === 'completed' ? 'Selesai' : 'Sedang Bekerja',
+      Catatan: r.notes || '',
+    };
+  });
 
   const wsDaily = XLSX.utils.json_to_sheet(
     dailyRows.length > 0
