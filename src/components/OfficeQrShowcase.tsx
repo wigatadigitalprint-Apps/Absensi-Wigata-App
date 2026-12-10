@@ -32,19 +32,16 @@ export function OfficeQrShowcase({
   onCreatedWorkplace,
 }: OfficeQrShowcaseProps) {
   const activeWorkplaces = workplaces.filter((w) => w.isActive);
-  const [selectedId, setSelectedId] = useState<string>('');
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [kioskOpen, setKioskOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [now, setNow] = useState(() => new Date());
 
-  // Form cepat 1-klik jika belum ada lokasi kerja
   const [quickName, setQuickName] = useState('Kantor Wigata Present');
-  const [quickRadius, setQuickRadius] = useState('150');
   const [creating, setCreating] = useState(false);
 
   const selectedWorkplace =
-    activeWorkplaces.find((w) => w.id === selectedId) ||
+    activeWorkplaces.find((w) => w.id === 'wigata_main_qr') ||
     activeWorkplaces[0] ||
     workplaces[0] ||
     null;
@@ -86,20 +83,19 @@ export function OfficeQrShowcase({
         lat = Number(pos.latitude.toFixed(6));
         lng = Number(pos.longitude.toFixed(6));
       } catch {
-        // Tetap buat lokasi dengan koordinat default jika GPS ditolak, bisa dikalibrasi ulang di QR Kantor
+        // Tetap buat 1 QR utama meski GPS perangkat tidak aktif
       }
 
-      const wpId = `wigata_${Date.now().toString(36)}`;
-      const qrToken = `WIGATA_${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+      const wpId = 'wigata_main_qr';
+      const qrToken = `WIGATA_${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
       const nameClean = quickName.trim().slice(0, 120) || 'Kantor Wigata Present';
-      const radiusNum = Math.max(10, Math.min(10000, Math.round(Number(quickRadius) || 150)));
 
       await setDoc(doc(db, 'workplaces', wpId), {
         name: nameClean,
-        address: 'Lokasi Kantor Utama (GPS Terkalibrasi)',
+        address: 'Lokasi Kerja Utama',
         latitude: lat,
         longitude: lng,
-        radiusMeters: radiusNum,
+        radiusMeters: 150,
         qrToken,
         shiftStart: '08:00',
         shiftEnd: '17:00',
@@ -116,8 +112,9 @@ export function OfficeQrShowcase({
         handleFirestoreError(err, OperationType.CREATE, `workplaces/${wpId}`)
       );
 
-      setSelectedId(wpId);
-      onCreatedWorkplace(`QR Code untuk "${nameClean}" siap di-scan oleh karyawan.`);
+      onCreatedWorkplace(
+        `1 QR Utama "${nameClean}" siap di-scan untuk absen berangkat dan pulang.`
+      );
     } finally {
       setCreating(false);
     }
@@ -146,11 +143,11 @@ export function OfficeQrShowcase({
             <div className="flex items-center gap-2 text-blue-700">
               <QrCode className="w-5 h-5" />
               <h2 className="text-base font-semibold text-slate-900">
-                QR Code Absensi untuk Di-scan Karyawan
+                QR Code Utama Admin (Berangkat & Pulang)
               </h2>
             </div>
             <p className="text-sm text-slate-600">
-              Buat titik lokasi kantor pertama Anda agar QR Code resmi langsung tampil di sini dan siap di-scan atau dicetak untuk karyawan.
+              Buat 1 QR Code resmi untuk di-scan seluruh karyawan saat absen berangkat maupun absen pulang.
             </p>
           </div>
 
@@ -160,7 +157,7 @@ export function OfficeQrShowcase({
           >
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Nama Kantor / Lokasi
+                Nama Kantor / Usaha
               </label>
               <input
                 type="text"
@@ -168,20 +165,7 @@ export function OfficeQrShowcase({
                 maxLength={120}
                 value={quickName}
                 onChange={(e) => setQuickName(e.target.value)}
-                className="w-full sm:w-52 px-3 py-2 text-sm border border-slate-200 rounded-xl"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">
-                Radius GPS (m)
-              </label>
-              <input
-                type="number"
-                min={10}
-                max={10000}
-                value={quickRadius}
-                onChange={(e) => setQuickRadius(e.target.value)}
-                className="w-full sm:w-28 px-3 py-2 text-sm font-mono-tabular border border-slate-200 rounded-xl"
+                className="w-full sm:w-56 px-3 py-2 text-sm border border-slate-200 rounded-xl"
               />
             </div>
             <button
@@ -190,7 +174,7 @@ export function OfficeQrShowcase({
               className="min-h-[40px] inline-flex items-center justify-center gap-2 px-5 py-2 bg-blue-700 text-white text-xs font-semibold rounded-xl hover:bg-blue-800 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
-              <span>{creating ? 'Membuat QR...' : 'Buat & Tampilkan QR'}</span>
+              <span>{creating ? 'Membuat QR...' : 'Buat 1 QR Utama'}</span>
             </button>
           </form>
         </div>
@@ -204,7 +188,6 @@ export function OfficeQrShowcase({
     <>
       <div className="bg-white border border-slate-200 rounded-2xl p-6 no-print">
         <div className="flex flex-col md:flex-row items-center md:items-stretch gap-6">
-          {/* Kartu Gambar QR */}
           <div className="w-52 shrink-0 bg-slate-50 border border-slate-200 rounded-2xl p-3 flex flex-col items-center justify-center">
             {qrDataUrl ? (
               <img
@@ -221,35 +204,17 @@ export function OfficeQrShowcase({
             </span>
           </div>
 
-          {/* Info & Kontrol QR */}
           <div className="flex-1 min-w-0 flex flex-col justify-between gap-4 text-center md:text-left">
             <div className="space-y-2">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="flex items-center justify-center md:justify-start gap-2">
-                  <QrCode className="w-4 h-4 text-blue-700 shrink-0" />
-                  <h2 className="text-base font-semibold text-slate-900">
-                    QR Code Kantor untuk Di-scan Karyawan
-                  </h2>
-                </div>
-
-                {activeWorkplaces.length > 1 && (
-                  <select
-                    value={selectedWorkplace.id}
-                    onChange={(e) => setSelectedId(e.target.value)}
-                    aria-label="Pilih lokasi QR"
-                    className="px-3 py-1.5 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl text-slate-800"
-                  >
-                    {activeWorkplaces.map((wp) => (
-                      <option key={wp.id} value={wp.id}>
-                        {wp.name}
-                      </option>
-                    ))}
-                  </select>
-                )}
+              <div className="flex items-center justify-center md:justify-start gap-2">
+                <QrCode className="w-4 h-4 text-blue-700 shrink-0" />
+                <h2 className="text-base font-semibold text-slate-900">
+                  QR Code Utama Admin (Absen Berangkat & Pulang)
+                </h2>
               </div>
 
               <p className="text-sm text-slate-600">
-                Tampilkan QR ini di layar meja depan/monitor atau cetak sebagai poster di tempat kerja. Karyawan cukup membuka <strong>Wigata Present</strong> di HP lalu scan QR ini saat jam berangkat dan jam pulang.
+                Cukup gunakan <strong>1 QR Code</strong> ini untuk seluruh karyawan. Tampilkan di monitor atau cetak sebagai poster—karyawan tinggal scan QR yang sama saat jam berangkat dan jam pulang.
               </p>
 
               <div className="flex flex-wrap items-center justify-center md:justify-start gap-3 text-xs text-slate-500 font-mono-tabular pt-1">
@@ -260,7 +225,7 @@ export function OfficeQrShowcase({
                 <span aria-hidden="true">·</span>
                 <span>Shift {selectedWorkplace.shiftStart}–{selectedWorkplace.shiftEnd}</span>
                 <span aria-hidden="true">·</span>
-                <span>Radius GPS {selectedWorkplace.radiusMeters} m</span>
+                <span>Masuk & Pulang dalam 1 QR</span>
               </div>
             </div>
 
@@ -316,14 +281,13 @@ export function OfficeQrShowcase({
                 className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Settings2 className="w-3.5 h-3.5" />
-                <span>Atur Lokasi & GPS</span>
+                <span>Pengaturan QR & Shift</span>
               </button>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Mode Kiosk Layar Penuh untuk Scan Karyawan */}
       {kioskOpen && (
         <div
           className="fixed inset-0 z-50 bg-slate-950/95 text-white flex flex-col items-center justify-center p-6 no-print"
@@ -343,7 +307,7 @@ export function OfficeQrShowcase({
           <div className="max-w-md w-full bg-white text-slate-900 rounded-3xl p-8 text-center space-y-5 shadow-2xl">
             <div>
               <p className="text-xs font-semibold text-blue-700">
-                WIGATA PRESENT · SCAN QR ABSENSI
+                WIGATA PRESENT · 1 QR BERANGKAT & PULANG
               </p>
               <h2 className="text-2xl font-bold text-slate-900 mt-1">
                 {selectedWorkplace.name}
@@ -366,20 +330,19 @@ export function OfficeQrShowcase({
 
             <div className="space-y-1 text-xs text-slate-600">
               <p className="font-medium text-slate-800">
-                Scan QR ini untuk Jam Berangkat & Jam Pulang
+                Scan QR ini untuk Absen Berangkat maupun Absen Pulang
               </p>
               <p className="font-mono-tabular">
-                Shift {selectedWorkplace.shiftStart}–{selectedWorkplace.shiftEnd} · Radius GPS {selectedWorkplace.radiusMeters} m
+                Shift {selectedWorkplace.shiftStart}–{selectedWorkplace.shiftEnd}
               </p>
             </div>
           </div>
         </div>
       )}
 
-      {/* Poster Cetak Print */}
       {qrDataUrl && (
         <div className="hidden print-only p-10 text-center border-2 border-slate-900 rounded-3xl max-w-md mx-auto my-8">
-          <p className="text-sm font-semibold text-blue-700">TITIK ABSENSI RESMI</p>
+          <p className="text-sm font-semibold text-blue-700">QR ABSENSI RESMI</p>
           <h1 className="text-2xl font-bold text-slate-900 mt-1">{selectedWorkplace.name}</h1>
           <p className="text-xs text-slate-600 mt-1">{selectedWorkplace.address}</p>
           <img
@@ -391,7 +354,7 @@ export function OfficeQrShowcase({
             Kode: HADIRQR:{selectedWorkplace.qrToken}
           </p>
           <p className="text-xs text-slate-500 mt-2">
-            Scan QR ini menggunakan aplikasi Wigata Present untuk Jam Berangkat & Jam Pulang (Radius GPS {selectedWorkplace.radiusMeters} m).
+            Scan 1 QR ini lewat aplikasi Wigata Present untuk Absen Berangkat dan Absen Pulang.
           </p>
         </div>
       )}

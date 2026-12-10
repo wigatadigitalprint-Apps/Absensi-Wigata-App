@@ -40,7 +40,6 @@ import {
   getLocalMonthKey,
   pad2,
 } from '../utils/attendanceMath';
-import { GpsRadarMap } from './GpsRadarMap';
 
 interface QrScannerCardProps {
   employee: EmployeeProfile;
@@ -99,7 +98,7 @@ export function QrScannerCard({
     };
   }, []);
 
-  // Cari lokasi terdekat untuk preview radar GPS
+  // Cari lokasi terdekat untuk info shift & lembur
   const nearestWorkplace = (() => {
     if (todayRecord) {
       const matched = activeWorkplaces.find((w) => w.id === todayRecord.workplaceId);
@@ -234,7 +233,7 @@ export function QrScannerCard({
         setSuccessReceipt(msg);
         onScanCompleted(msg);
       } else if (mode === 'clock_out' && todayRecord) {
-        if (todayRecord.workplaceId !== matchedWorkplace.id) {
+        if (activeWorkplaces.length > 1 && todayRecord.workplaceId !== matchedWorkplace.id) {
           setScanError(
             `Anda absen masuk di ${todayRecord.workplaceName}. Scan pulang harus menggunakan QR lokasi yang sama.`
           );
@@ -470,7 +469,7 @@ export function QrScannerCard({
                       : 'Scan QR Lokasi untuk Jam Pulang'}
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Arahkan kamera ke QR Code kantor di tempat kerja. Tanpa foto selfie, verifikasi dilakukan lewat QR dan GPS.
+                    Scan 1 QR Code yang dibuat Admin saat jam berangkat dan jam pulang. Tanpa foto selfie.
                   </p>
                 </div>
 
@@ -591,10 +590,8 @@ export function QrScannerCard({
         )}
       </div>
 
-      {/* Kolom Kanan: Radar GPS & Jadwal Lokasi Aktif */}
+      {/* Kolom Kanan: Status GPS & Jadwal Lokasi Aktif */}
       <div className="lg:col-span-5 space-y-5">
-        <GpsRadarMap gps={gps} workplace={nearestWorkplace} />
-
         <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -613,6 +610,17 @@ export function QrScannerCard({
               <span>{gps ? 'Muat Ulang GPS' : 'Izinkan GPS'}</span>
             </button>
           </div>
+
+          {gps && (
+            <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between gap-2 text-xs font-mono-tabular text-slate-600">
+              <span className="truncate">
+                {gps.latitude.toFixed(6)}, {gps.longitude.toFixed(6)}
+              </span>
+              <span className="text-slate-400 whitespace-nowrap shrink-0">
+                ±{Math.round(gps.accuracy)} m
+              </span>
+            </div>
+          )}
 
           {!gps && !gpsLoading && permissionState !== 'denied' && (
             <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">

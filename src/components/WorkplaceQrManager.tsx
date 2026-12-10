@@ -3,36 +3,28 @@ import QRCode from 'qrcode';
 import {
   Check,
   Copy,
-  Database,
   Download,
+  Edit3,
   LocateFixed,
   MapPin,
   Plus,
   Printer,
   QrCode,
+  RefreshCw,
   Trash2,
   X,
 } from 'lucide-react';
 import {
-  collection,
   deleteDoc,
   doc,
   serverTimestamp,
   setDoc,
-  Timestamp,
   updateDoc,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import type { EmployeeProfile, OvertimeMode, Workplace } from '../types/attendance';
 import { VALIDATION_LIMITS } from '../types/attendance';
-import {
-  calculateClockOutMetrics,
-  formatRupiah,
-  getIsoWeekKey,
-  getLocalDateKey,
-  getLocalMonthKey,
-  sanitizeIdSegment,
-} from '../utils/attendanceMath';
+import { formatRupiah, sanitizeIdSegment } from '../utils/attendanceMath';
 import {
   detectDeviceKind,
   getDeviceLocationHelpText,
@@ -67,15 +59,15 @@ interface WorkplaceFormState {
 
 function generateQrToken(): string {
   const random = Math.random().toString(36).substring(2, 8).toUpperCase();
-  return `LOK_${random}_${Date.now().toString().slice(-4)}`;
+  return `WIGATA_${random}`;
 }
 
 const DEFAULT_FORM: WorkplaceFormState = {
-  name: '',
-  address: '',
+  name: 'Kantor Wigata Present',
+  address: 'Lokasi Kerja Utama',
   latitude: '-6.208800',
   longitude: '106.845600',
-  radiusMeters: '100',
+  radiusMeters: '150',
   qrToken: generateQrToken(),
   shiftStart: '08:00',
   shiftEnd: '17:00',
@@ -90,42 +82,46 @@ const DEFAULT_FORM: WorkplaceFormState = {
 export function WorkplaceQrManager({
   workplaces,
   currentUserUid,
-  currentEmployee,
   onChanged,
 }: WorkplaceQrManagerProps) {
+  const primaryWorkplace =
+    workplaces.find((w) => w.id === 'wigata_main_qr') ||
+    workplaces.find((w) => w.isActive) ||
+    workplaces[0] ||
+    null;
+
+  const extraWorkplaces = primaryWorkplace
+    ? workplaces.filter((w) => w.id !== primaryWorkplace.id)
+    : [];
+
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState<WorkplaceFormState>(DEFAULT_FORM);
   const [saving, setSaving] = useState(false);
-  const [seeding, setSeeding] = useState(false);
+  const [rotatingToken, setRotatingToken] = useState(false);
   const [gpsBusy, setGpsBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
-  const [qrImages, setQrImages] = useState<Record<string, string>>({});
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [printWorkplace, setPrintWorkplace] = useState<Workplace | null>(null);
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [copied, setCopied] = useState(false);
 
-  // Generate gambar QR untuk setiap lokasi kerja
   useEffect(() => {
-    let cancelled = false;
-    async function buildQrs() {
-      const next: Record<string, string> = {};
-      for (const wp of workplaces) {
-        try {
-          next[wp.id] = await QRCode.toDataURL(`HADIRQR:${wp.qrToken}`, {
-            width: 360,
-            margin: 2,
-            color: { dark: '#0f172a', light: '#ffffff' },
-          });
-        } catch {
-          // Abaikan kegagalan render QR satuan
-        }
-      }
-      if (!cancelled) setQrImages(next);
+    if (!primaryWorkplace) {
+      setQrDataUrl('');
+      return;
     }
-    buildQrs();
+    let cancelled = false;
+    QRCode.toDataURL(`HADIRQR:${primaryWorkplace.qrToken}`, {
+      width: 420,
+      margin: 2,
+      color: { dark: '#0f172a', light: '#ffffff' },
+    })
+      .then((url) => {
+        if (!cancelled) setQrDataUrl(url);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [workplaces]);
+  }, [primaryWorkplace]);
 
   const fillWithCurrentGps = async () => {
     setGpsBusy(true);
@@ -196,18 +192,25 @@ export function WorkplaceQrManager({
     const otThreshold = Number(form.overtimeThresholdMinutes);
     const otRate = Number(form.overtimeHourlyRate);
 
-    if (!name) return setFormError('Nama lokasi wajib diisi.');
-    if (Number.isNaN(lat) || lat < -90 || lat > 90) return setFormError('Latitude tidak valid (-90 s.d. 90).');
-    if (Number.isNaN(lng) || lng < -180 || lng > 180) return setFormError('Longitude tidak valid (-180 s.d. 180).');
-    if (Number.isNaN(radius) || radius < 10 || radius > 10000) return setFormError('Radius harus antara 10 hingga 10.000 meter.');
-    if (qrToken.length < 6) return setFormError('Kode QR minimal 6 karakter (huruf, angka, _ atau -).');
-    if (!VALIDATION_LIMITS.TIME_REGEX.test(form.shiftStart) || !VALIDATION_LIMITS.TIME_REGEX.test(form.shiftEnd)) {
+    if (!name) return setFormError('Nama kantor wajib diisi.');
+    if (Number.isNaN(lat) || lat < -90 || lat > 90)
+      return setFormError('Latitude tidak valid (-90 s.d. 90).');
+    if (Number.isNaN(lng) || lng < -180 || lng > 180)
+      return setFormError('Longitude tidak valid (-180 s.d. 180).');
+    if (Number.isNaN(radius) || radius < 10 || radius > 10000)
+      return setFormError('Radius harus antara 10 hingga 10.000 meter.');
+    if (qrToken.length < 6)
+      return setFormError('Kode QR minimal 6 karakter (huruf, angka, _ atau -).');
+    if (
+      !VALIDATION_LIMITS.TIME_REGEX.test(form.shiftStart) ||
+      !VALIDATION_LIMITS.TIME_REGEX.test(form.shiftEnd)
+    ) {
       return setFormError('Format jam shift harus HH:mm.');
     }
 
     setSaving(true);
     try {
-      const targetId = form.id || doc(collection(db, 'workplaces')).id;
+      const targetId = form.id || 'wigata_main_qr';
       const path = `workplaces/${targetId}`;
 
       if (form.id) {
@@ -228,7 +231,7 @@ export function WorkplaceQrManager({
           isActive: form.isActive,
           updatedAt: serverTimestamp(),
         }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, path));
-        onChanged(`Lokasi "${name}" diperbarui.`);
+        onChanged('Pengaturan QR utama & jam shift berhasil diperbarui.');
       } else {
         await setDoc(doc(db, 'workplaces', targetId), {
           name,
@@ -249,7 +252,7 @@ export function WorkplaceQrManager({
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         }).catch((err) => handleFirestoreError(err, OperationType.CREATE, path));
-        onChanged(`Lokasi "${name}" dan QR Code berhasil dibuat.`);
+        onChanged('1 QR Absensi Utama berhasil dibuat.');
       }
       setFormOpen(false);
     } finally {
@@ -257,188 +260,83 @@ export function WorkplaceQrManager({
     }
   };
 
-  const handleDelete = async (wp: Workplace) => {
+  const handleRegenerateQr = async () => {
+    if (!primaryWorkplace) return;
+    setRotatingToken(true);
+    try {
+      const nextToken = generateQrToken();
+      await updateDoc(doc(db, 'workplaces', primaryWorkplace.id), {
+        qrToken: nextToken,
+        isActive: true,
+        updatedAt: serverTimestamp(),
+      }).catch((err) =>
+        handleFirestoreError(err, OperationType.UPDATE, `workplaces/${primaryWorkplace.id}`)
+      );
+      onChanged(`Kode QR diperbarui menjadi HADIRQR:${nextToken}.`);
+    } finally {
+      setRotatingToken(false);
+    }
+  };
+
+  const handleDeleteExtra = async (wp: Workplace) => {
     try {
       await deleteDoc(doc(db, 'workplaces', wp.id));
-      onChanged(`Lokasi "${wp.name}" dihapus.`);
+      onChanged(`QR tambahan "${wp.name}" dihapus.`);
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `workplaces/${wp.id}`);
     }
   };
 
-  const handleDownloadQr = (wp: Workplace) => {
-    const dataUrl = qrImages[wp.id];
-    if (!dataUrl) return;
+  const handleDownloadQr = () => {
+    if (!qrDataUrl || !primaryWorkplace) return;
     const a = document.createElement('a');
-    a.href = dataUrl;
-    a.download = `QR_Absen_${sanitizeIdSegment(wp.name)}.png`;
+    a.href = qrDataUrl;
+    a.download = `QR_Absen_${sanitizeIdSegment(primaryWorkplace.name)}.png`;
     a.click();
   };
 
-  const handleCopyToken = async (wp: Workplace) => {
-    await navigator.clipboard.writeText(`HADIRQR:${wp.qrToken}`);
-    setCopiedId(wp.id);
-    setTimeout(() => setCopiedId(null), 1800);
-  };
-
-  const handlePrintPoster = (wp: Workplace) => {
-    setPrintWorkplace(wp);
-    setTimeout(() => {
-      window.print();
-    }, 100);
-  };
-
-  /**
-   * Membuat 1 lokasi kantor + 6 catatan absensi contoh (untuk minggu berjalan & minggu lalu)
-   * hanya saat admin menekan tombol secara eksplisit.
-   */
-  const handleSeedDemoData = async () => {
-    setSeeding(true);
-    try {
-      let baseLat = -6.2088;
-      let baseLng = 106.8456;
-      try {
-        const pos = await requestAccuratePosition();
-        baseLat = Number(pos.latitude.toFixed(6));
-        baseLng = Number(pos.longitude.toFixed(6));
-      } catch {
-        // Gunakan koordinat fallback jika izin lokasi belum diberikan
-      }
-
-      const wpId = 'kantor_pusat_demo';
-      const wpPayload = {
-        name: 'Kantor Pusat',
-        address: 'Area Operasional Utama (GPS Terkalibrasi)',
-        latitude: baseLat,
-        longitude: baseLng,
-        radiusMeters: 200,
-        qrToken: 'KANTOR_PUSAT_01',
-        shiftStart: '08:00',
-        shiftEnd: '17:00',
-        lateGraceMinutes: 15,
-        overtimeThresholdMinutes: 15,
-        overtimeHourlyRate: 25000,
-        overtimeMode: 'depnaker' as OvertimeMode,
-        requireGpsRadius: false,
-        isActive: true,
-        createdBy: currentUserUid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      };
-
-      await setDoc(doc(db, 'workplaces', wpId), wpPayload).catch((err) =>
-        handleFirestoreError(err, OperationType.CREATE, `workplaces/${wpId}`)
-      );
-
-      // Buat 6 hari kerja terakhir (sebelum hari ini) agar rekap bulanan & mingguan langsung terisi
-      const sampleDays = [
-        { offsetDays: -8, inStr: '07:55', outStr: '18:30', late: 0 },
-        { offsetDays: -7, inStr: '08:02', outStr: '19:15', late: 0 },
-        { offsetDays: -6, inStr: '08:20', outStr: '17:05', late: 20 },
-        { offsetDays: -3, inStr: '07:50', outStr: '18:45', late: 0 },
-        { offsetDays: -2, inStr: '08:00', outStr: '19:30', late: 0 },
-        { offsetDays: -1, inStr: '07:58', outStr: '17:45', late: 0 },
-      ];
-
-      const today = new Date();
-      for (const s of sampleDays) {
-        const dt = new Date(today);
-        dt.setDate(today.getDate() + s.offsetDays);
-        const dateKey = getLocalDateKey(dt);
-        const monthKey = getLocalMonthKey(dt);
-        const weekKey = getIsoWeekKey(dt);
-        const recId = `${currentEmployee.uid}_${dateKey}`;
-
-        const metrics = calculateClockOutMetrics({
-          clockInTimeStr: s.inStr,
-          clockOutTimeStr: s.outStr,
-          workplace: wpPayload,
-          employeeHourlyRate: currentEmployee.overtimeHourlyRate,
-        });
-
-        await setDoc(doc(db, 'attendanceRecords', recId), {
-          userId: currentEmployee.uid,
-          employeeName: currentEmployee.fullName,
-          employeeCode: currentEmployee.employeeCode,
-          department: currentEmployee.department,
-          workplaceId: wpId,
-          workplaceName: wpPayload.name,
-          dateKey,
-          monthKey,
-          weekKey,
-          status: 'completed',
-          clockInAt: Timestamp.fromDate(dt),
-          clockInTimeStr: s.inStr,
-          clockInLat: baseLat,
-          clockInLng: baseLng,
-          clockInAccuracyMeters: 12,
-          clockInDistanceMeters: 8,
-          clockInGpsValid: true,
-          clockInQrVerified: true,
-          lateMinutes: s.late,
-          clockOutAt: Timestamp.fromDate(dt),
-          clockOutTimeStr: s.outStr,
-          clockOutLat: baseLat,
-          clockOutLng: baseLng,
-          clockOutAccuracyMeters: 14,
-          clockOutDistanceMeters: 11,
-          clockOutGpsValid: true,
-          clockOutQrVerified: true,
-          workMinutes: metrics.workMinutes,
-          regularMinutes: metrics.regularMinutes,
-          overtimeMinutes: metrics.overtimeMinutes,
-          overtimePay: metrics.overtimePay,
-          notes: 'Data contoh simulasi 2 minggu',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        }).catch((err) =>
-          handleFirestoreError(err, OperationType.CREATE, `attendanceRecords/${recId}`)
-        );
-      }
-
-      onChanged('Lokasi Kantor Pusat & 6 riwayat absen contoh berhasil dibuat.');
-    } finally {
-      setSeeding(false);
-    }
+  const handleCopyToken = async () => {
+    if (!primaryWorkplace) return;
+    await navigator.clipboard.writeText(`HADIRQR:${primaryWorkplace.qrToken}`);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
   };
 
   return (
     <div className="space-y-6">
-      {/* Header Aksi */}
       <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
         <div>
           <h2 className="text-base font-semibold text-slate-900">
-            Lokasi Kantor, Geofence GPS & QR Checkpoint
+            Pengaturan 1 QR Code Admin (Berangkat & Pulang)
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Atur titik koordinat GPS kantor, aturan jam lembur, dan cetak QR Code resmi untuk di-scan karyawan.
+            Cukup 1 QR Code untuk seluruh karyawan melakukan scan absen berangkat dan absen pulang, lengkap dengan jadwal shift dan tarif lembur.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {workplaces.length === 0 && (
+          {primaryWorkplace ? (
             <button
               type="button"
-              disabled={seeding}
-              onClick={handleSeedDemoData}
-              className="min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 bg-slate-100 text-slate-800 text-xs font-medium rounded-xl hover:bg-slate-200 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+              onClick={() => openEdit(primaryWorkplace)}
+              className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 bg-blue-700 text-white text-xs font-semibold rounded-xl hover:bg-blue-800 transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Database className="w-4 h-4" />
-              <span>{seeding ? 'Membuat Data...' : 'Buat Lokasi & Data Contoh'}</span>
+              <Edit3 className="w-4 h-4" />
+              <span>Edit Pengaturan QR & Shift</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={openCreate}
+              className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 bg-blue-700 text-white text-xs font-semibold rounded-xl hover:bg-blue-800 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Buat 1 QR Utama</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={openCreate}
-            className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 bg-blue-700 text-white text-xs font-semibold rounded-xl hover:bg-blue-800 transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Tambah Lokasi Kerja</span>
-          </button>
         </div>
       </div>
 
-      {/* Form Tambah / Edit Lokasi */}
       {formOpen && (
         <form
           onSubmit={handleSave}
@@ -446,7 +344,7 @@ export function WorkplaceQrManager({
         >
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <h3 className="text-base font-semibold text-slate-900">
-              {form.id ? 'Edit Lokasi Kerja & Aturan Lembur' : 'Tambah Lokasi Kerja Baru'}
+              {form.id ? 'Edit Pengaturan QR & Aturan Shift' : 'Buat 1 QR Absensi Utama'}
             </h3>
             <button
               type="button"
@@ -466,7 +364,7 @@ export function WorkplaceQrManager({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Nama Lokasi / Cabang
+                Nama Kantor / Usaha
               </label>
               <input
                 type="text"
@@ -474,7 +372,7 @@ export function WorkplaceQrManager({
                 maxLength={120}
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
-                placeholder="Contoh: Kantor Pusat Jakarta"
+                placeholder="Contoh: Kantor Wigata Present"
                 className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
               />
             </div>
@@ -488,7 +386,7 @@ export function WorkplaceQrManager({
                 maxLength={240}
                 value={form.address}
                 onChange={(e) => setForm({ ...form, address: e.target.value })}
-                placeholder="Jl. Jend. Sudirman No. 10"
+                placeholder="Lokasi Kerja Utama"
                 className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
               />
             </div>
@@ -496,7 +394,7 @@ export function WorkplaceQrManager({
             <div className="md:col-span-2 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Latitude GPS
+                  Latitude GPS (Opsional)
                 </label>
                 <input
                   type="number"
@@ -509,7 +407,7 @@ export function WorkplaceQrManager({
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Longitude GPS
+                  Longitude GPS (Opsional)
                 </label>
                 <input
                   type="number"
@@ -522,7 +420,7 @@ export function WorkplaceQrManager({
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Radius Geofence (meter)
+                  Radius Info GPS (meter)
                 </label>
                 <input
                   type="number"
@@ -572,7 +470,7 @@ export function WorkplaceQrManager({
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Jam Masuk Standar
+                  Jam Berangkat Standar
                 </label>
                 <input
                   type="time"
@@ -663,21 +561,11 @@ export function WorkplaceQrManager({
             <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
               <input
                 type="checkbox"
-                checked={form.requireGpsRadius}
-                onChange={(e) => setForm({ ...form, requireGpsRadius: e.target.checked })}
-                className="w-4 h-4 rounded border-slate-300 text-blue-700"
-              />
-              <span>Tandai catatan luar radius (scan tetap diizinkan)</span>
-            </label>
-
-            <label className="inline-flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
                 checked={form.isActive}
                 onChange={(e) => setForm({ ...form, isActive: e.target.checked })}
                 className="w-4 h-4 rounded border-slate-300 text-blue-700"
               />
-              <span>Lokasi aktif untuk absensi</span>
+              <span>QR aktif untuk scan absen berangkat & pulang</span>
             </label>
           </div>
 
@@ -694,149 +582,159 @@ export function WorkplaceQrManager({
               disabled={saving}
               className="px-5 py-2 text-xs font-semibold text-white bg-blue-700 rounded-xl hover:bg-blue-800 disabled:opacity-50 cursor-pointer"
             >
-              {saving ? 'Menyimpan...' : 'Simpan Lokasi & QR'}
+              {saving ? 'Menyimpan...' : 'Simpan Pengaturan QR'}
             </button>
           </div>
         </form>
       )}
 
-      {/* Daftar Kartu Lokasi & QR Code */}
-      {workplaces.length === 0 ? (
+      {!primaryWorkplace ? (
         <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-3 no-print">
           <QrCode className="w-10 h-10 text-slate-300 mx-auto" />
           <h3 className="text-base font-semibold text-slate-900">
-            Belum Ada Titik Lokasi & QR Code
+            QR Absensi Belum Dibuat
           </h3>
           <p className="text-sm text-slate-500 max-w-md mx-auto">
-            Tambahkan lokasi kantor Anda atau klik Buat Lokasi & Data Contoh untuk langsung mencoba scan QR dan melihat laporan bulanan serta lembur mingguan.
+            Klik tombol Buat 1 QR Utama di atas untuk menerbitkan satu QR Code yang dapat di-scan karyawan saat jam berangkat maupun jam pulang.
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 no-print">
-          {workplaces.map((wp) => (
-            <div
-              key={wp.id}
-              className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col sm:flex-row gap-5"
-            >
-              {/* Gambar QR Code */}
-              <div className="w-44 shrink-0 mx-auto sm:mx-0 flex flex-col items-center justify-center bg-slate-50 border border-slate-200 rounded-xl p-3">
-                {qrImages[wp.id] ? (
-                  <img
-                    src={qrImages[wp.id]}
-                    alt={`QR Code Absensi ${wp.name}`}
-                    className="w-36 h-36 object-contain rounded-lg"
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  <div className="w-36 h-36 bg-slate-100 rounded-lg animate-pulse" />
-                )}
-                <span className="mt-2 text-[11px] font-mono-tabular text-slate-600 truncate max-w-full">
-                  {wp.qrToken}
-                </span>
+        <div className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-col md:flex-row gap-6 no-print">
+          <div className="w-52 shrink-0 mx-auto md:mx-0 flex flex-col items-center justify-center bg-slate-50 border border-slate-200 rounded-2xl p-4">
+            {qrDataUrl ? (
+              <img
+                src={qrDataUrl}
+                alt={`QR Code Absensi ${primaryWorkplace.name}`}
+                className="w-44 h-44 object-contain rounded-xl bg-white p-1"
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              <div className="w-44 h-44 bg-slate-100 rounded-xl animate-pulse" />
+            )}
+            <span className="mt-2.5 text-xs font-mono-tabular text-slate-700 truncate max-w-full">
+              HADIRQR:{primaryWorkplace.qrToken}
+            </span>
+          </div>
+
+          <div className="flex-1 min-w-0 flex flex-col justify-between gap-5">
+            <div className="space-y-2.5">
+              <div>
+                <h3 className="text-lg font-semibold text-slate-900">
+                  {primaryWorkplace.name}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {primaryWorkplace.address || 'Lokasi Kerja Utama'} ·{' '}
+                  {primaryWorkplace.isActive ? 'Aktif untuk Berangkat & Pulang' : 'Nonaktif'}
+                </p>
               </div>
 
-              {/* Detail Lokasi */}
-              <div className="flex-1 min-w-0 flex flex-col justify-between gap-4">
-                <div className="space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h3 className="text-base font-semibold text-slate-900">
-                        {wp.name}
-                      </h3>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {wp.address || 'Alamat belum diisi'} · {wp.isActive ? 'Aktif' : 'Nonaktif'}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="text-xs text-slate-600 space-y-1 font-mono-tabular pt-1">
-                    <p className="flex items-center gap-1.5">
-                      <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                      <span>
-                        {wp.latitude.toFixed(6)}, {wp.longitude.toFixed(6)} (Radius {wp.radiusMeters} m)
-                      </span>
-                    </p>
-                    <p>
-                      Shift: {wp.shiftStart} – {wp.shiftEnd} · Toleransi {wp.lateGraceMinutes} mnt
-                    </p>
-                    <p>
-                      Lembur: {wp.overtimeMode === 'depnaker' ? 'Depnaker 1.5x/2x' : 'Flat'} · {formatRupiah(wp.overtimeHourlyRate)}/jam
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadQr(wp)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-700 text-white text-xs font-medium rounded-lg hover:bg-blue-800 cursor-pointer whitespace-nowrap"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Download QR</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handlePrintPoster(wp)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 text-slate-700 text-xs font-medium rounded-lg hover:bg-slate-200 cursor-pointer whitespace-nowrap"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    <span>Cetak</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleCopyToken(wp)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 text-slate-700 text-xs font-medium rounded-lg hover:bg-slate-200 cursor-pointer whitespace-nowrap"
-                  >
-                    {copiedId === wp.id ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-700" />
-                        <span>Tersalin</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" />
-                        <span>Salin Kode</span>
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openEdit(wp)}
-                    className="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(wp)}
-                    aria-label={`Hapus lokasi ${wp.name}`}
-                    className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer ml-auto"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
+              <div className="text-xs text-slate-600 space-y-1.5 font-mono-tabular pt-1">
+                <p className="flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span>
+                    Koordinat Referensi: {primaryWorkplace.latitude.toFixed(6)},{' '}
+                    {primaryWorkplace.longitude.toFixed(6)} (Radius info {primaryWorkplace.radiusMeters} m)
+                  </span>
+                </p>
+                <p>
+                  Jam Kerja: {primaryWorkplace.shiftStart} – {primaryWorkplace.shiftEnd} · Toleransi Telat{' '}
+                  {primaryWorkplace.lateGraceMinutes} mnt
+                </p>
+                <p>
+                  Aturan Lembur:{' '}
+                  {primaryWorkplace.overtimeMode === 'depnaker'
+                    ? 'Depnaker (1.5x / 2x)'
+                    : 'Tarif Flat'}{' '}
+                  · {formatRupiah(primaryWorkplace.overtimeHourlyRate)}/jam · Min.{' '}
+                  {primaryWorkplace.overtimeThresholdMinutes} mnt
+                </p>
               </div>
             </div>
-          ))}
+
+            <div className="flex flex-wrap items-center gap-2.5 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={handleDownloadQr}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 bg-blue-700 text-white text-xs font-semibold rounded-xl hover:bg-blue-800 cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-4 h-4" />
+                <span>Download QR</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 text-slate-700 text-xs font-medium rounded-xl hover:bg-slate-200 cursor-pointer whitespace-nowrap"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Cetak Poster</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyToken}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 text-slate-700 text-xs font-medium rounded-xl hover:bg-slate-200 cursor-pointer whitespace-nowrap"
+              >
+                {copied ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-700" />
+                    <span>Tersalin</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>Salin Kode</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                disabled={rotatingToken}
+                onClick={handleRegenerateQr}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 text-slate-700 text-xs font-medium rounded-xl hover:bg-slate-200 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${rotatingToken ? 'animate-spin' : ''}`} />
+                <span>Ganti Kode QR</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
-      {/* Poster Cetak QR Khusus Print */}
-      {printWorkplace && qrImages[printWorkplace.id] && (
+      {extraWorkplaces.length > 0 && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-2.5 no-print">
+          <p className="text-xs font-semibold text-amber-900">
+            Ditemukan {extraWorkplaces.length} QR lama tambahan — cukup gunakan 1 QR utama di atas
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {extraWorkplaces.map((wp) => (
+              <button
+                key={wp.id}
+                type="button"
+                onClick={() => handleDeleteExtra(wp)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-amber-300 text-xs text-amber-900 rounded-lg hover:bg-amber-100 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5 text-red-600" />
+                <span>Hapus QR Lama: {wp.name}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {primaryWorkplace && qrDataUrl && (
         <div className="hidden print-only p-10 text-center border-2 border-slate-900 rounded-3xl max-w-md mx-auto my-8">
-          <p className="text-sm font-semibold text-blue-700">TITIK ABSENSI RESMI</p>
-          <h1 className="text-2xl font-bold text-slate-900 mt-1">{printWorkplace.name}</h1>
-          <p className="text-xs text-slate-600 mt-1">{printWorkplace.address}</p>
+          <p className="text-sm font-semibold text-blue-700">QR ABSENSI RESMI</p>
+          <h1 className="text-2xl font-bold text-slate-900 mt-1">{primaryWorkplace.name}</h1>
+          <p className="text-xs text-slate-600 mt-1">{primaryWorkplace.address}</p>
           <img
-            src={qrImages[printWorkplace.id]}
-            alt={`Poster QR ${printWorkplace.name}`}
+            src={qrDataUrl}
+            alt={`Poster QR ${primaryWorkplace.name}`}
             className="w-64 h-64 mx-auto my-6"
           />
           <p className="text-xs font-mono-tabular text-slate-700">
-            Kode: HADIRQR:{printWorkplace.qrToken}
+            Kode: HADIRQR:{primaryWorkplace.qrToken}
           </p>
           <p className="text-xs text-slate-500 mt-2">
-            Scan QR ini menggunakan aplikasi Wigata Present untuk Jam Berangkat & Jam Pulang (Radius GPS {printWorkplace.radiusMeters} m).
+            Scan 1 QR ini lewat aplikasi Wigata Present untuk Absen Berangkat dan Absen Pulang.
           </p>
         </div>
       )}

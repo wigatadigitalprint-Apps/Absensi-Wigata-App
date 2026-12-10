@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   onAuthStateChanged,
   signInWithPopup,
@@ -77,6 +77,7 @@ function AttendanceAppShell() {
   const [toast, setToast] = useState<string | null>(null);
 
   const todayDateKey = getLocalDateKey();
+  const autoProvisionedQrRef = useRef(false);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -267,7 +268,7 @@ function AttendanceAppShell() {
     return unsub;
   }, [authReady, user, todayDateKey]);
 
-  // 4. Listener realtime lokasi kerja & QR
+  // 4. Listener realtime QR utama kantor (cukup 1 QR yang dibuat Admin)
   useEffect(() => {
     if (!authReady || !user) return;
     const wpQuery = isAdmin
@@ -287,6 +288,34 @@ function AttendanceAppShell() {
         }));
         list.sort((a, b) => a.name.localeCompare(b.name, 'id'));
         setWorkplaces(list);
+
+        // Jika Admin masuk dan belum ada 1 QR pun, otomatis buatkan 1 QR utama Wigata Present
+        if (isAdmin && list.length === 0 && !autoProvisionedQrRef.current) {
+          autoProvisionedQrRef.current = true;
+          const mainQrId = 'wigata_main_qr';
+          const randomToken = `WIGATA_${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+          setDoc(doc(db, 'workplaces', mainQrId), {
+            name: 'Kantor Wigata Present',
+            address: 'Lokasi Kerja Utama',
+            latitude: -6.2088,
+            longitude: 106.8456,
+            radiusMeters: 150,
+            qrToken: randomToken,
+            shiftStart: '08:00',
+            shiftEnd: '17:00',
+            lateGraceMinutes: 15,
+            overtimeThresholdMinutes: 15,
+            overtimeHourlyRate: 25000,
+            overtimeMode: 'depnaker',
+            requireGpsRadius: false,
+            isActive: true,
+            createdBy: user.uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          }).catch(() => {
+            autoProvisionedQrRef.current = false;
+          });
+        }
       },
       (err) => {
         handleFirestoreError(err, OperationType.LIST, 'workplaces');
@@ -539,7 +568,7 @@ function AttendanceAppShell() {
     { id: 'monthly', label: 'Rekap Bulan', icon: CalendarDays },
     { id: 'weekly', label: 'Lembur Minggu', icon: Clock },
     ...(isAdmin
-      ? [{ id: 'workplaces' as AppTab, label: 'QR Kantor', icon: MapPin }]
+      ? [{ id: 'workplaces' as AppTab, label: 'QR Admin', icon: QrCode }]
       : []),
     { id: 'employees', label: isAdmin ? 'Karyawan' : 'Profil', icon: Users },
   ];
