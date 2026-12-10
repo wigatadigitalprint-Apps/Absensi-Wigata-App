@@ -1,5 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Html5Qrcode } from 'html5-qrcode';
+import { flushSync } from 'react-dom';
+import {
+  Html5Qrcode,
+  Html5QrcodeSupportedFormats,
+  type CameraDevice,
+} from 'html5-qrcode';
 import {
   doc,
   serverTimestamp,
@@ -16,6 +21,7 @@ import {
   MapPin,
   QrCode,
   RefreshCw,
+  SwitchCamera,
   Upload,
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
@@ -32,6 +38,7 @@ import {
   calculateClockOutMetrics,
   calculateDistanceMeters,
   calculateLateMinutes,
+  calculateShiftDurationMinutes,
   formatMinutesToHoursText,
   formatRupiah,
   formatTimeHHmm,
@@ -72,6 +79,9 @@ export function QrScannerCard({
   } = useDeviceGeolocation();
 
   const [isScanning, setIsScanning] = useState<boolean>(false);
+  const [cameraStarting, setCameraStarting] = useState<boolean>(false);
+  const [availableCameras, setAvailableCameras] = useState<CameraDevice[]>([]);
+  const [activeCameraId, setActiveCameraId] = useState<string | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
   const [manualOpen, setManualOpen] = useState<boolean>(false);
   const [manualToken, setManualToken] = useState<string>('');
@@ -81,6 +91,7 @@ export function QrScannerCard({
 
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraCaptureInputRef = useRef<HTMLInputElement | null>(null);
   const processingRef = useRef<boolean>(false);
 
   // Jam digital real-time
@@ -289,52 +300,210 @@ export function QrScannerCard({
     }
   };
 
-  const startCamera = async () => {
+  const pickPreferredRearCamera = (cameras: CameraDevice[]): CameraDevice | null => {
+    if (cameras.length === 0) return null;
+    const primaryRear = cameras.find(
+      (c) =>
+        /back|rear|belakang|environment|cam\s*0/i.test(c.label) &&
+        !/wide|ultra|macro|depth|tele/i.test(c.label)
+    );
+    if (primaryRear) return primaryRear;
+    const anyRear = cameras.find((c) =>
+      /back|rear|belakang|environment/i.test(c.label)
+    );
+    return anyRear || cameras[cameras.length - 1];
+  };
+
+  const applyMobileVideoAttributes = () => {
+    const video = document.querySelector('#qr-reader video') as HTMLVideoElement | null;
+    if (video) {
+      video.setAttribute('playsinline', 'true');
+      video.setAttribute('muted', 'true');
+      video.muted = true;
+      video.playsInline = true;
+    }
+  };
+
+  const formatCameraError = (err: unknown): string => {
+    const rawMsg =
+      err instanceof Error
+        ? err.message
+        : typeof err === 'string'
+          ? err
+          : '';
+    const name =
+      err && typeof err === 'object' && 'name' in err
+        ? String((err as { name?: unknown }).name || '')
+        : '';
+    const combined = `${name} ${rawMsg}`.toLowerCase();
+
+    if (
+      combined.includes('notallowed') ||
+      combined.includes('permission') ||
+      combined.includes('denied')
+    ) {
+      return 'Izin kamera diblokir di browser/perangkat. Di Chrome Android ketuk ikon setelan/gembok di sebelah alamat web > Izin > Kamera > Izinkan, atau pakai tombol "Foto QR (Kamera HP)" di bawah.';
+    }
+    if (combined.includes('notreadable') || combined.includes('trackstart')) {
+      return 'Kamera sedang dipakai aplikasi lain atau butuh dibuka ulang. Tutup aplikasi kamera lain lalu coba lagi, atau pakai tombol "Foto QR (Kamera HP)".';
+    }
+    if (combined.includes('notfound') || combined.includes('overconstrained')) {
+      return 'Kamera belakang tidak terdeteksi langsung. Gunakan tombol "Foto QR (Kamera HP)" atau "Upload Gambar QR".';
+    }
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      return 'Kamera memerlukan alamat HTTPS yang aman.';
+    }
+    return 'Kamera live tidak dapat dibuka di browser ini (sering terjadi jika dibuka lewat preview/in-app browser). Gunakan "Foto QR (Kamera HP)" atau buka langsung di Chrome Android.';
+  };
+
+  const startCamera = async (preferredCameraId?: string) => {
     if (activeWorkplaces.length === 0) {
-      setScanError('Belum ada lokasi kerja aktif. Admin perlu menambahkan lokasi kantor terlebih dahulu.');
+      setScanError(
+        'Belum ada QR absensi aktif. Admin perlu mengaktifkan 1 QR utama terlebih dahulu.'
+      );
       return;
     }
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices ||
+      !navigator.mediaDevices.getUserMedia
+    ) {
+      setScanError(
+        'Browser ini tidak mendukung kamera live. Gunakan tombol "Foto QR (Kamera HP)" untuk memotret QR langsung lewat kamera Android.'
+      );
+      return;
+    }
+
     setScanError(null);
     setSuccessReceipt(null);
-    setIsScanning(true);
+    setCameraStarting(true);
 
-    // Tunggu div #qr-reader ter-render
-    setTimeout(async () => {
+    // Hentikan sesi scanner sebelumnya jika masih aktif
+    if (scannerRef.current) {
       try {
-        const html5QrCode = new Html5Qrcode('qr-reader');
-        scannerRef.current = html5QrCode;
-        await html5QrCode.start(
-          { facingMode: 'environment' },
-          { fps: 10, qrbox: { width: 220, height: 220 } },
-          (decodedText) => {
-            handleVerifiedQrScan(decodedText);
-          },
-          () => {
-            // Frame gagal decode diabaikan selama streaming
-          }
-        );
-      } catch (err) {
-        setIsScanning(false);
-        setScanError(
-          err instanceof Error && err.message.toLowerCase().includes('permission')
-            ? 'Izin kamera ditolak. Anda bisa mengizinkan kamera atau menggunakan Upload Gambar QR / Input Kode QR.'
-            : 'Kamera tidak dapat dibuka di perangkat ini. Gunakan Upload Gambar QR atau Input Kode QR.'
-        );
+        await scannerRef.current.stop();
+        scannerRef.current.clear();
+      } catch {
+        // Abaikan jika belum berjalan
       }
-    }, 80);
+      scannerRef.current = null;
+    }
+
+    // Render #qr-reader secara sinkron di tick klik agar user-gesture Android tidak hilang
+    flushSync(() => {
+      setIsScanning(true);
+    });
+
+    try {
+      const html5QrCode = new Html5Qrcode('qr-reader', {
+        formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+        useBarCodeDetectorIfSupported: true,
+        verbose: false,
+      });
+      scannerRef.current = html5QrCode;
+
+      const scanConfig = {
+        fps: 12,
+        qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
+          const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
+          const size = Math.max(150, Math.min(260, Math.floor(minEdge * 0.72)));
+          return { width: size, height: size };
+        },
+      };
+
+      const onDecoded = (decodedText: string) => {
+        handleVerifiedQrScan(decodedText);
+      };
+      const onIgnoreFrame = () => {};
+
+      if (preferredCameraId) {
+        await html5QrCode.start(
+          preferredCameraId,
+          scanConfig,
+          onDecoded,
+          onIgnoreFrame
+        );
+        setActiveCameraId(preferredCameraId);
+        applyMobileVideoAttributes();
+      } else {
+        try {
+          await html5QrCode.start(
+            { facingMode: 'environment' },
+            scanConfig,
+            onDecoded,
+            onIgnoreFrame
+          );
+          applyMobileVideoAttributes();
+        } catch (primaryErr) {
+          // Fallback: beberapa perangkat Android menolak constraint facingMode dan butuh cameraId eksplisit
+          const cameras = await Html5Qrcode.getCameras().catch(() => []);
+          if (cameras.length === 0) {
+            throw primaryErr;
+          }
+          setAvailableCameras(cameras);
+          const bestCam = pickPreferredRearCamera(cameras) || cameras[0];
+          await html5QrCode.start(bestCam.id, scanConfig, onDecoded, onIgnoreFrame);
+          setActiveCameraId(bestCam.id);
+          applyMobileVideoAttributes();
+        }
+      }
+
+      // Ambil daftar kamera setelah izin diberikan agar user Android bisa ganti lensa jika perlu
+      let runningDeviceId: string | undefined = preferredCameraId;
+      try {
+        const settings = html5QrCode.getRunningTrackSettings();
+        if (settings?.deviceId) runningDeviceId = settings.deviceId;
+      } catch {
+        // Abaikan jika browser tidak mengekspos deviceId
+      }
+
+      Html5Qrcode.getCameras()
+        .then((cams) => {
+          if (cams.length > 0) {
+            setAvailableCameras(cams);
+            if (runningDeviceId) {
+              setActiveCameraId(runningDeviceId);
+            } else {
+              const rear = pickPreferredRearCamera(cams);
+              if (rear) setActiveCameraId(rear.id);
+            }
+          }
+        })
+        .catch(() => {});
+    } catch (err) {
+      setIsScanning(false);
+      scannerRef.current = null;
+      setScanError(formatCameraError(err));
+    } finally {
+      setCameraStarting(false);
+    }
+  };
+
+  const handleSwitchCamera = () => {
+    if (availableCameras.length < 2 || cameraStarting) return;
+    const currentIdx = availableCameras.findIndex((c) => c.id === activeCameraId);
+    const nextIdx = currentIdx >= 0 ? (currentIdx + 1) % availableCameras.length : 0;
+    startCamera(availableCameras[nextIdx].id);
   };
 
   const handleFileQrUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setScanError(null);
+    setSuccessReceipt(null);
     try {
-      const tempScanner = new Html5Qrcode('qr-file-temp');
-      const decoded = await tempScanner.scanFile(file, true);
+      const tempScanner = new Html5Qrcode('qr-file-temp', {
+        formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE],
+        useBarCodeDetectorIfSupported: true,
+        verbose: false,
+      });
+      const decoded = await tempScanner.scanFile(file, false);
       tempScanner.clear();
       await handleVerifiedQrScan(decoded);
     } catch {
-      setScanError('QR Code tidak terbaca pada gambar yang diunggah. Pastikan gambar QR jelas.');
+      setScanError(
+        'QR Code tidak terbaca dari foto/gambar tersebut. Pastikan QR terlihat fokus, terang, dan tidak terpotong.'
+      );
     } finally {
       e.target.value = '';
     }
@@ -446,16 +615,34 @@ export function QrScannerCard({
             {isScanning ? (
               <div className="space-y-3">
                 <div className="relative rounded-2xl overflow-hidden bg-slate-950 border border-slate-800">
-                  <div id="qr-reader" className="w-full min-h-[280px]" />
+                  <div id="qr-reader" className="w-full min-h-[260px]" />
+                  {cameraStarting && (
+                    <div className="absolute inset-0 flex items-center justify-center bg-slate-950/70 text-xs text-white">
+                      Membuka kamera perangkat...
+                    </div>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  onClick={stopCamera}
-                  className="w-full min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-100 text-slate-800 text-sm font-medium rounded-xl hover:bg-slate-200 transition-colors cursor-pointer"
-                >
-                  <CameraOff className="w-4 h-4" />
-                  <span>Tutup Kamera</span>
-                </button>
+                <div className="flex flex-wrap gap-2.5">
+                  {availableCameras.length > 1 && (
+                    <button
+                      type="button"
+                      disabled={cameraStarting}
+                      onClick={handleSwitchCamera}
+                      className="flex-1 min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 bg-blue-50 text-blue-700 text-sm font-medium rounded-xl hover:bg-blue-100 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <SwitchCamera className="w-4 h-4" />
+                      <span>Ganti Lensa/Kamera</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={stopCamera}
+                    className="flex-1 min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-100 text-slate-800 text-sm font-medium rounded-xl hover:bg-slate-200 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <CameraOff className="w-4 h-4" />
+                    <span>Tutup Kamera</span>
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 p-6 text-center space-y-4">
@@ -488,11 +675,11 @@ export function QrScannerCard({
                   />
                 </div>
 
-                <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-1">
+                <div className="flex flex-col sm:flex-row flex-wrap items-center justify-center gap-2.5 pt-1">
                   <button
                     type="button"
                     disabled={submitting || activeWorkplaces.length === 0}
-                    onClick={startCamera}
+                    onClick={() => startCamera()}
                     className="w-full sm:w-auto min-h-[48px] inline-flex items-center justify-center gap-2 px-6 py-3 bg-blue-700 text-white text-sm font-semibold rounded-xl hover:bg-blue-800 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Camera className="w-4 h-4" />
@@ -501,6 +688,16 @@ export function QrScannerCard({
                         ? 'Scan QR Masuk Sekarang'
                         : 'Scan QR Pulang Sekarang'}
                     </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={submitting || activeWorkplaces.length === 0}
+                    onClick={() => cameraCaptureInputRef.current?.click()}
+                    className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-900 text-white text-sm font-medium rounded-xl hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    <Camera className="w-4 h-4" />
+                    <span>Foto QR (Kamera HP)</span>
                   </button>
 
                   <button
@@ -523,6 +720,14 @@ export function QrScannerCard({
                   </button>
                 </div>
 
+                <input
+                  ref={cameraCaptureInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="hidden"
+                  onChange={handleFileQrUpload}
+                />
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -674,7 +879,7 @@ export function QrScannerCard({
                         {wp.name}
                       </p>
                       <p className="text-xs text-slate-500 font-mono-tabular mt-0.5">
-                        Shift {wp.shiftStart}–{wp.shiftEnd} · Radius {wp.radiusMeters} m
+                        Berangkat {wp.shiftStart} – Pulang {wp.shiftEnd} ({formatMinutesToHoursText(calculateShiftDurationMinutes(wp.shiftStart, wp.shiftEnd))}) · Toleransi {wp.lateGraceMinutes} mnt
                       </p>
                     </div>
                     <div className="text-right shrink-0">

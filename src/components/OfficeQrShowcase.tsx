@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   Check,
+  Clock,
   Copy,
   Download,
   Maximize2,
@@ -12,10 +13,17 @@ import {
   Settings2,
   X,
 } from 'lucide-react';
-import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import type { Workplace } from '../types/attendance';
-import { pad2, sanitizeIdSegment } from '../utils/attendanceMath';
+import { VALIDATION_LIMITS } from '../types/attendance';
+import {
+  addMinutesToHHmm,
+  calculateShiftDurationMinutes,
+  formatMinutesToHoursText,
+  pad2,
+  sanitizeIdSegment,
+} from '../utils/attendanceMath';
 import { requestAccuratePosition } from '../hooks/useDeviceGeolocation';
 
 interface OfficeQrShowcaseProps {
@@ -40,11 +48,32 @@ export function OfficeQrShowcase({
   const [quickName, setQuickName] = useState('Kantor Wigata Present');
   const [creating, setCreating] = useState(false);
 
+  // Panel cepat atur Jam Berangkat & Jam Kerja langsung di beranda Admin
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [shiftStartInput, setShiftStartInput] = useState('08:00');
+  const [shiftEndInput, setShiftEndInput] = useState('17:00');
+  const [graceInput, setGraceInput] = useState('15');
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+
   const selectedWorkplace =
     activeWorkplaces.find((w) => w.id === 'wigata_main_qr') ||
     activeWorkplaces[0] ||
     workplaces[0] ||
     null;
+
+  useEffect(() => {
+    if (selectedWorkplace) {
+      setShiftStartInput(selectedWorkplace.shiftStart);
+      setShiftEndInput(selectedWorkplace.shiftEnd);
+      setGraceInput(String(selectedWorkplace.lateGraceMinutes));
+    }
+  }, [
+    selectedWorkplace?.id,
+    selectedWorkplace?.shiftStart,
+    selectedWorkplace?.shiftEnd,
+    selectedWorkplace?.lateGraceMinutes,
+  ]);
 
   useEffect(() => {
     if (!selectedWorkplace) {
@@ -120,6 +149,51 @@ export function OfficeQrShowcase({
     }
   };
 
+  const applyWorkHoursPreset = (hours: number) => {
+    const startVal = VALIDATION_LIMITS.TIME_REGEX.test(shiftStartInput)
+      ? shiftStartInput
+      : '08:00';
+    setShiftEndInput(addMinutesToHHmm(startVal, Math.round(hours * 60)));
+  };
+
+  const handleSaveSchedule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedWorkplace) return;
+    setScheduleError(null);
+
+    if (
+      !VALIDATION_LIMITS.TIME_REGEX.test(shiftStartInput) ||
+      !VALIDATION_LIMITS.TIME_REGEX.test(shiftEndInput)
+    ) {
+      setScheduleError('Format jam berangkat dan jam pulang harus HH:mm.');
+      return;
+    }
+    if (shiftStartInput === shiftEndInput) {
+      setScheduleError('Jam pulang tidak boleh sama persis dengan jam berangkat.');
+      return;
+    }
+
+    const graceNum = Math.max(0, Math.min(180, Math.round(Number(graceInput) || 0)));
+    setSavingSchedule(true);
+    try {
+      await updateDoc(doc(db, 'workplaces', selectedWorkplace.id), {
+        shiftStart: shiftStartInput,
+        shiftEnd: shiftEndInput,
+        lateGraceMinutes: graceNum,
+        updatedAt: serverTimestamp(),
+      }).catch((err) =>
+        handleFirestoreError(err, OperationType.UPDATE, `workplaces/${selectedWorkplace.id}`)
+      );
+      const durMin = calculateShiftDurationMinutes(shiftStartInput, shiftEndInput);
+      onCreatedWorkplace(
+        `Jadwal kerja diperbarui: Berangkat ${shiftStartInput} · Pulang ${shiftEndInput} (${formatMinutesToHoursText(durMin)}).`
+      );
+      setScheduleOpen(false);
+    } finally {
+      setSavingSchedule(false);
+    }
+  };
+
   const handleDownload = () => {
     if (!qrDataUrl || !selectedWorkplace) return;
     const a = document.createElement('a');
@@ -183,10 +257,19 @@ export function OfficeQrShowcase({
   }
 
   const clockStr = `${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`;
+  const activeDurationMin = calculateShiftDurationMinutes(
+    selectedWorkplace.shiftStart,
+    selectedWorkplace.shiftEnd
+  );
+  const draftDurationMin = calculateShiftDurationMinutes(
+    shiftStartInput,
+    shiftEndInput
+  );
+  const draftHoursDecimal = Number((draftDurationMin / 60).toFixed(2));
 
   return (
     <>
-      <div className="bg-white border border-slate-200 rounded-2xl p-6 no-print">
+      <div className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5 no-print">
         <div className="flex flex-col md:flex-row items-center md:items-stretch gap-6">
           <div className="w-52 shrink-0 bg-slate-50 border border-slate-200 rounded-2xl p-3 flex flex-col items-center justify-center">
             {qrDataUrl ? (
@@ -223,9 +306,11 @@ export function OfficeQrShowcase({
                   {selectedWorkplace.name}
                 </span>
                 <span aria-hidden="true">·</span>
-                <span>Shift {selectedWorkplace.shiftStart}–{selectedWorkplace.shiftEnd}</span>
+                <span>
+                  Berangkat {selectedWorkplace.shiftStart} – Pulang {selectedWorkplace.shiftEnd} ({formatMinutesToHoursText(activeDurationMin)})
+                </span>
                 <span aria-hidden="true">·</span>
-                <span>Masuk & Pulang dalam 1 QR</span>
+                <span>Toleransi {selectedWorkplace.lateGraceMinutes} mnt</span>
               </div>
             </div>
 
@@ -237,6 +322,19 @@ export function OfficeQrShowcase({
               >
                 <Maximize2 className="w-4 h-4" />
                 <span>Layar Kiosk QR (Perbesar)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setScheduleOpen((v) => !v)}
+                className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-xl transition-colors cursor-pointer whitespace-nowrap ${
+                  scheduleOpen
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-blue-50 text-blue-700 hover:bg-blue-100'
+                }`}
+              >
+                <Clock className="w-3.5 h-3.5" />
+                <span>Atur Jam Berangkat & Kerja</span>
               </button>
 
               <button
@@ -278,14 +376,134 @@ export function OfficeQrShowcase({
               <button
                 type="button"
                 onClick={onOpenManageWorkplaces}
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Settings2 className="w-3.5 h-3.5" />
-                <span>Pengaturan QR & Shift</span>
+                <span>Pengaturan QR & Lembur</span>
               </button>
             </div>
           </div>
         </div>
+
+        {/* Panel Cepat Pengaturan Jam Berangkat & Jam Kerja */}
+        {scheduleOpen && (
+          <form
+            onSubmit={handleSaveSchedule}
+            className="pt-4 border-t border-slate-100 space-y-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Atur Jam Berangkat & Durasi Jam Kerja
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Perubahan otomatis berlaku untuk perhitungan keterlambatan dan lembur seluruh karyawan.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[7, 8, 9, 10].map((hrs) => (
+                  <button
+                    key={hrs}
+                    type="button"
+                    onClick={() => applyWorkHoursPreset(hrs)}
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                      Math.abs(draftHoursDecimal - hrs) < 0.05
+                        ? 'bg-blue-700 text-white border-blue-700'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {hrs} Jam Kerja
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {scheduleError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
+                {scheduleError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Jam Berangkat
+                </label>
+                <input
+                  type="time"
+                  required
+                  value={shiftStartInput}
+                  onChange={(e) => setShiftStartInput(e.target.value)}
+                  className="w-full px-3 py-2 text-sm font-mono-tabular bg-slate-50 border border-slate-200 rounded-xl"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Jam Pulang
+                </label>
+                <input
+                  type="time"
+                  required
+                  value={shiftEndInput}
+                  onChange={(e) => setShiftEndInput(e.target.value)}
+                  className="w-full px-3 py-2 text-sm font-mono-tabular bg-slate-50 border border-slate-200 rounded-xl"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Durasi Jam Kerja (Jam)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={16}
+                  step={0.5}
+                  value={draftHoursDecimal}
+                  onChange={(e) => {
+                    const hrs = Number(e.target.value);
+                    if (!Number.isNaN(hrs) && hrs >= 1 && hrs <= 16) {
+                      applyWorkHoursPreset(hrs);
+                    }
+                  }}
+                  className="w-full px-3 py-2 text-sm font-mono-tabular bg-slate-50 border border-slate-200 rounded-xl"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Toleransi Telat (Menit)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={180}
+                  value={graceInput}
+                  onChange={(e) => setGraceInput(e.target.value)}
+                  className="w-full px-3 py-2 text-sm font-mono-tabular bg-slate-50 border border-slate-200 rounded-xl"
+                />
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={savingSchedule}
+                  className="flex-1 min-h-[38px] px-4 py-2 bg-blue-700 text-white text-xs font-semibold rounded-xl hover:bg-blue-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                >
+                  {savingSchedule ? 'Menyimpan...' : 'Simpan Jadwal'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScheduleOpen(false)}
+                  className="min-h-[38px] px-3 py-2 bg-slate-100 text-slate-700 text-xs font-medium rounded-xl hover:bg-slate-200 cursor-pointer"
+                >
+                  Batal
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
       </div>
 
       {kioskOpen && (
@@ -333,7 +551,7 @@ export function OfficeQrShowcase({
                 Scan QR ini untuk Absen Berangkat maupun Absen Pulang
               </p>
               <p className="font-mono-tabular">
-                Shift {selectedWorkplace.shiftStart}–{selectedWorkplace.shiftEnd}
+                Berangkat {selectedWorkplace.shiftStart} · Pulang {selectedWorkplace.shiftEnd} ({formatMinutesToHoursText(activeDurationMin)})
               </p>
             </div>
           </div>

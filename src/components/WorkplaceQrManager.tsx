@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   Check,
+  Clock,
   Copy,
   Download,
   Edit3,
@@ -24,7 +25,13 @@ import {
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import type { EmployeeProfile, OvertimeMode, Workplace } from '../types/attendance';
 import { VALIDATION_LIMITS } from '../types/attendance';
-import { formatRupiah, sanitizeIdSegment } from '../utils/attendanceMath';
+import {
+  addMinutesToHHmm,
+  calculateShiftDurationMinutes,
+  formatMinutesToHoursText,
+  formatRupiah,
+  sanitizeIdSegment,
+} from '../utils/attendanceMath';
 import {
   detectDeviceKind,
   getDeviceLocationHelpText,
@@ -103,6 +110,29 @@ export function WorkplaceQrManager({
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copied, setCopied] = useState(false);
 
+  // State khusus kartu Pengaturan Jam Berangkat, Jam Kerja & Lembur
+  const [schedStart, setSchedStart] = useState('08:00');
+  const [schedEnd, setSchedEnd] = useState('17:00');
+  const [schedGrace, setSchedGrace] = useState('15');
+  const [schedOtThreshold, setSchedOtThreshold] = useState('15');
+  const [schedOtMode, setSchedOtMode] = useState<OvertimeMode>('depnaker');
+  const [schedOtRate, setSchedOtRate] = useState('25000');
+  const [savingSchedule, setSavingSchedule] = useState(false);
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!primaryWorkplace) {
+      setQrDataUrl('');
+      return;
+    }
+    setSchedStart(primaryWorkplace.shiftStart);
+    setSchedEnd(primaryWorkplace.shiftEnd);
+    setSchedGrace(String(primaryWorkplace.lateGraceMinutes));
+    setSchedOtThreshold(String(primaryWorkplace.overtimeThresholdMinutes));
+    setSchedOtMode(primaryWorkplace.overtimeMode);
+    setSchedOtRate(String(primaryWorkplace.overtimeHourlyRate));
+  }, [primaryWorkplace]);
+
   useEffect(() => {
     if (!primaryWorkplace) {
       setQrDataUrl('');
@@ -178,6 +208,63 @@ export function WorkplaceQrManager({
     setFormOpen(true);
   };
 
+  const applySchedulePresetHours = (hours: number) => {
+    const startVal = VALIDATION_LIMITS.TIME_REGEX.test(schedStart)
+      ? schedStart
+      : '08:00';
+    setSchedEnd(addMinutesToHHmm(startVal, Math.round(hours * 60)));
+  };
+
+  const handleSaveScheduleDirect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!primaryWorkplace) return;
+    setScheduleError(null);
+
+    if (
+      !VALIDATION_LIMITS.TIME_REGEX.test(schedStart) ||
+      !VALIDATION_LIMITS.TIME_REGEX.test(schedEnd)
+    ) {
+      setScheduleError('Format jam berangkat dan jam pulang harus HH:mm.');
+      return;
+    }
+    if (schedStart === schedEnd) {
+      setScheduleError('Jam pulang tidak boleh sama persis dengan jam berangkat.');
+      return;
+    }
+
+    const graceNum = Math.max(0, Math.min(180, Math.round(Number(schedGrace) || 0)));
+    const otThresholdNum = Math.max(
+      0,
+      Math.min(240, Math.round(Number(schedOtThreshold) || 0))
+    );
+    const otRateNum = Math.max(
+      0,
+      Math.min(10000000, Math.round(Number(schedOtRate) || 0))
+    );
+
+    setSavingSchedule(true);
+    try {
+      await updateDoc(doc(db, 'workplaces', primaryWorkplace.id), {
+        shiftStart: schedStart,
+        shiftEnd: schedEnd,
+        lateGraceMinutes: graceNum,
+        overtimeThresholdMinutes: otThresholdNum,
+        overtimeMode: schedOtMode,
+        overtimeHourlyRate: otRateNum,
+        updatedAt: serverTimestamp(),
+      }).catch((err) =>
+        handleFirestoreError(err, OperationType.UPDATE, `workplaces/${primaryWorkplace.id}`)
+      );
+
+      const durMin = calculateShiftDurationMinutes(schedStart, schedEnd);
+      onChanged(
+        `Jam berangkat (${schedStart}), jam pulang (${schedEnd} · ${formatMinutesToHoursText(durMin)}), dan aturan lembur disimpan.`
+      );
+    } finally {
+      setSavingSchedule(false);
+    }
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
@@ -207,6 +294,9 @@ export function WorkplaceQrManager({
     ) {
       return setFormError('Format jam shift harus HH:mm.');
     }
+    if (form.shiftStart === form.shiftEnd) {
+      return setFormError('Jam pulang tidak boleh sama dengan jam berangkat.');
+    }
 
     setSaving(true);
     try {
@@ -231,7 +321,7 @@ export function WorkplaceQrManager({
           isActive: form.isActive,
           updatedAt: serverTimestamp(),
         }).catch((err) => handleFirestoreError(err, OperationType.UPDATE, path));
-        onChanged('Pengaturan QR utama & jam shift berhasil diperbarui.');
+        onChanged('Pengaturan QR utama & lokasi kantor diperbarui.');
       } else {
         await setDoc(doc(db, 'workplaces', targetId), {
           name,
@@ -302,15 +392,21 @@ export function WorkplaceQrManager({
     setTimeout(() => setCopied(false), 1800);
   };
 
+  const schedDurationMin = calculateShiftDurationMinutes(schedStart, schedEnd);
+  const schedHoursDecimal = Number((schedDurationMin / 60).toFixed(2));
+  const activeDurationMin = primaryWorkplace
+    ? calculateShiftDurationMinutes(primaryWorkplace.shiftStart, primaryWorkplace.shiftEnd)
+    : 540;
+
   return (
     <div className="space-y-6">
       <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
         <div>
           <h2 className="text-base font-semibold text-slate-900">
-            Pengaturan 1 QR Code Admin (Berangkat & Pulang)
+            Pengaturan 1 QR Code Admin, Jam Berangkat & Jam Kerja
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Cukup 1 QR Code untuk seluruh karyawan melakukan scan absen berangkat dan absen pulang, lengkap dengan jadwal shift dan tarif lembur.
+            Atur 1 QR Code absen berangkat & pulang beserta jam berangkat standar, durasi jam kerja, dan perhitungan lembur.
           </p>
         </div>
 
@@ -319,10 +415,10 @@ export function WorkplaceQrManager({
             <button
               type="button"
               onClick={() => openEdit(primaryWorkplace)}
-              className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 bg-blue-700 text-white text-xs font-semibold rounded-xl hover:bg-blue-800 transition-colors cursor-pointer whitespace-nowrap"
+              className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 bg-slate-900 text-white text-xs font-semibold rounded-xl hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Edit3 className="w-4 h-4" />
-              <span>Edit Pengaturan QR & Shift</span>
+              <span>Edit Info Kantor & GPS</span>
             </button>
           ) : (
             <button
@@ -337,6 +433,169 @@ export function WorkplaceQrManager({
         </div>
       </div>
 
+      {/* Form Khusus Jadwal Jam Berangkat, Durasi Jam Kerja & Lembur (Langsung Tersedia untuk Admin) */}
+      {primaryWorkplace && (
+        <form
+          onSubmit={handleSaveScheduleDirect}
+          className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5 no-print"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div className="flex items-start gap-2.5">
+              <Clock className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">
+                  Atur Jam Berangkat & Jam Kerja Karyawan
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Jadwal ini menjadi acuan otomatis untuk menghitung keterlambatan saat scan masuk dan lembur saat scan pulang.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[7, 8, 9, 10].map((hrs) => (
+                <button
+                  key={hrs}
+                  type="button"
+                  onClick={() => applySchedulePresetHours(hrs)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                    Math.abs(schedHoursDecimal - hrs) < 0.05
+                      ? 'bg-blue-700 text-white border-blue-700'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {hrs} Jam Kerja
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {scheduleError && (
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
+              {scheduleError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Jam Berangkat Standar
+              </label>
+              <input
+                type="time"
+                required
+                value={schedStart}
+                onChange={(e) => setSchedStart(e.target.value)}
+                className="w-full px-3.5 py-2 text-sm font-mono-tabular bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Jam Pulang Standar
+              </label>
+              <input
+                type="time"
+                required
+                value={schedEnd}
+                onChange={(e) => setSchedEnd(e.target.value)}
+                className="w-full px-3.5 py-2 text-sm font-mono-tabular bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Total Jam Kerja (Jam) · {formatMinutesToHoursText(schedDurationMin)}
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={16}
+                step={0.5}
+                value={schedHoursDecimal}
+                onChange={(e) => {
+                  const hrs = Number(e.target.value);
+                  if (!Number.isNaN(hrs) && hrs >= 1 && hrs <= 16) {
+                    applySchedulePresetHours(hrs);
+                  }
+                }}
+                className="w-full px-3.5 py-2 text-sm font-mono-tabular bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Toleransi Terlambat (Menit)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={180}
+                value={schedGrace}
+                onChange={(e) => setSchedGrace(e.target.value)}
+                className="w-full px-3.5 py-2 text-sm font-mono-tabular bg-slate-50 border border-slate-200 rounded-xl"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Minimal Lembur (Menit)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={240}
+                value={schedOtThreshold}
+                onChange={(e) => setSchedOtThreshold(e.target.value)}
+                className="w-full px-3.5 py-2 text-sm font-mono-tabular bg-slate-50 border border-slate-200 rounded-xl"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Mode Lembur
+                </label>
+                <select
+                  value={schedOtMode}
+                  onChange={(e) => setSchedOtMode(e.target.value as OvertimeMode)}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-slate-50"
+                >
+                  <option value="depnaker">Depnaker (1.5x/2x)</option>
+                  <option value="flat">Flat/Jam</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Tarif Lembur (Rp/jam)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step={1000}
+                  value={schedOtRate}
+                  onChange={(e) => setSchedOtRate(e.target.value)}
+                  className="w-full px-3 py-2 text-sm font-mono-tabular bg-slate-50 border border-slate-200 rounded-xl"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
+            <p className="text-xs text-slate-500 font-mono-tabular">
+              Jadwal aktif: Berangkat {schedStart} – Pulang {schedEnd} ({formatMinutesToHoursText(schedDurationMin)}) · Toleransi {schedGrace || 0} mnt
+            </p>
+            <button
+              type="submit"
+              disabled={savingSchedule}
+              className="min-h-[40px] px-5 py-2 bg-blue-700 text-white text-xs font-semibold rounded-xl hover:bg-blue-800 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {savingSchedule ? 'Menyimpan...' : 'Simpan Jam Berangkat & Kerja'}
+            </button>
+          </div>
+        </form>
+      )}
+
       {formOpen && (
         <form
           onSubmit={handleSave}
@@ -344,7 +603,7 @@ export function WorkplaceQrManager({
         >
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <h3 className="text-base font-semibold text-slate-900">
-              {form.id ? 'Edit Pengaturan QR & Aturan Shift' : 'Buat 1 QR Absensi Utama'}
+              {form.id ? 'Edit Info Kantor, Token QR & GPS' : 'Buat 1 QR Absensi Utama'}
             </h3>
             <button
               type="button"
@@ -493,68 +752,6 @@ export function WorkplaceQrManager({
                 />
               </div>
             </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Toleransi Terlambat (mnt)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={180}
-                  value={form.lateGraceMinutes}
-                  onChange={(e) => setForm({ ...form, lateGraceMinutes: e.target.value })}
-                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-slate-200 rounded-xl"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Minimal Lembur (mnt)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={240}
-                  value={form.overtimeThresholdMinutes}
-                  onChange={(e) =>
-                    setForm({ ...form, overtimeThresholdMinutes: e.target.value })
-                  }
-                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-slate-200 rounded-xl"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Mode Hitung Lembur
-                </label>
-                <select
-                  value={form.overtimeMode}
-                  onChange={(e) =>
-                    setForm({ ...form, overtimeMode: e.target.value as OvertimeMode })
-                  }
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
-                >
-                  <option value="depnaker">Depnaker (1.5x / 2x)</option>
-                  <option value="flat">Tarif Flat per Jam</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Tarif Lembur Default (Rp/jam)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  step={1000}
-                  value={form.overtimeHourlyRate}
-                  onChange={(e) => setForm({ ...form, overtimeHourlyRate: e.target.value })}
-                  className="w-full px-3 py-2 text-sm font-mono-tabular border border-slate-200 rounded-xl"
-                />
-              </div>
-            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-6 pt-2">
@@ -637,7 +834,7 @@ export function WorkplaceQrManager({
                   </span>
                 </p>
                 <p>
-                  Jam Kerja: {primaryWorkplace.shiftStart} – {primaryWorkplace.shiftEnd} · Toleransi Telat{' '}
+                  Jam Kerja: Berangkat {primaryWorkplace.shiftStart} – Pulang {primaryWorkplace.shiftEnd} ({formatMinutesToHoursText(activeDurationMin)}) · Toleransi Telat{' '}
                   {primaryWorkplace.lateGraceMinutes} mnt
                 </p>
                 <p>

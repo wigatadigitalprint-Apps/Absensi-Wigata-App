@@ -36,3 +36,17 @@
     display: block !important;
   }
 }
+
+#qr-reader {
+  width: 100% !important;
+  border: none !important;
+}
+
+#qr-reader video {
+  width: 100% !important;
+  height: auto !important;
+  max-height: 62vh;
+  object-fit: cover;
+  display: block;
+  border-radius: 0.75rem;
+}

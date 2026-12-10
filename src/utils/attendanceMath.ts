@@ -93,6 +93,26 @@ export function parseHHmmToMinutes(hhmm: string): number {
   return (h || 0) * 60 + (m || 0);
 }
 
+export function calculateShiftDurationMinutes(
+  shiftStart: string,
+  shiftEnd: string
+): number {
+  const startMin = parseHHmmToMinutes(shiftStart);
+  let endMin = parseHHmmToMinutes(shiftEnd);
+  if (endMin <= startMin) {
+    endMin += 1440;
+  }
+  return Math.max(0, endMin - startMin);
+}
+
+export function addMinutesToHHmm(startHHmm: string, minutesToAdd: number): string {
+  const startMin = parseHHmmToMinutes(startHHmm);
+  const total = ((startMin + Math.round(minutesToAdd)) % 1440 + 1440) % 1440;
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return `${pad2(h)}:${pad2(m)}`;
+}
+
 export function calculateLateMinutes(
   clockInTimeStr: string,
   shiftStart: string,
@@ -152,12 +172,11 @@ export function calculateClockOutMetrics(params: {
     shiftEndMin += 1440;
   }
 
-  // Lembur dihitung dari kelebihan jam pulang terhadap jadwal pulang standar
-  // atau kelebihan durasi terhadap durasi shift standar (mana yang lebih akurat bagi karyawan yang datang sesuai jadwal)
+  // Lembur dihitung jika karyawan bekerja melewati jam pulang standar DAN melampaui durasi jam kerja standar
   const rawAfterShiftEnd = Math.max(0, outMin - shiftEndMin);
   const scheduledShiftDuration = shiftEndMin - shiftStartMin;
   const rawOverDuration = Math.max(0, workMinutes - scheduledShiftDuration);
-  const rawOvertime = Math.min(rawAfterShiftEnd, rawOverDuration > 0 ? rawOverDuration : rawAfterShiftEnd);
+  const rawOvertime = Math.min(rawAfterShiftEnd, rawOverDuration);
 
   const overtimeMinutes =
     rawOvertime >= params.workplace.overtimeThresholdMinutes ? Math.min(1440, rawOvertime) : 0;
