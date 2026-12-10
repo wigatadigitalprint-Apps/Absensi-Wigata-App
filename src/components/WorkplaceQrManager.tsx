@@ -33,6 +33,12 @@ import {
   getLocalMonthKey,
   sanitizeIdSegment,
 } from '../utils/attendanceMath';
+import {
+  detectDeviceKind,
+  getDeviceLocationHelpText,
+  isRunningInIframe,
+  requestAccuratePosition,
+} from '../hooks/useDeviceGeolocation';
 
 interface WorkplaceQrManagerProps {
   workplaces: Workplace[];
@@ -121,28 +127,31 @@ export function WorkplaceQrManager({
     };
   }, [workplaces]);
 
-  const fillWithCurrentGps = () => {
-    if (!('geolocation' in navigator)) {
-      setFormError('Browser tidak mendukung GPS.');
-      return;
-    }
+  const fillWithCurrentGps = async () => {
     setGpsBusy(true);
     setFormError(null);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setForm((prev) => ({
-          ...prev,
-          latitude: pos.coords.latitude.toFixed(6),
-          longitude: pos.coords.longitude.toFixed(6),
-        }));
-        setGpsBusy(false);
-      },
-      () => {
-        setFormError('Gagal membaca koordinat GPS saat ini. Pastikan izin lokasi aktif.');
-        setGpsBusy(false);
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+    try {
+      const pos = await requestAccuratePosition();
+      setForm((prev) => ({
+        ...prev,
+        latitude: pos.latitude.toFixed(6),
+        longitude: pos.longitude.toFixed(6),
+      }));
+    } catch (err) {
+      const geoErr = err as { code?: number; message?: string };
+      if (geoErr?.code === 1) {
+        setFormError(
+          `Izin lokasi ditolak. ${getDeviceLocationHelpText(detectDeviceKind(), isRunningInIframe())}`
+        );
+      } else {
+        setFormError(
+          geoErr?.message ||
+            'Gagal membaca koordinat GPS saat ini. Pastikan layanan lokasi pada perangkat aktif.'
+        );
+      }
+    } finally {
+      setGpsBusy(false);
+    }
   };
 
   const openCreate = () => {
@@ -288,18 +297,13 @@ export function WorkplaceQrManager({
     try {
       let baseLat = -6.2088;
       let baseLng = 106.8456;
-      await new Promise<void>((resolve) => {
-        if (!('geolocation' in navigator)) return resolve();
-        navigator.geolocation.getCurrentPosition(
-          (pos) => {
-            baseLat = Number(pos.coords.latitude.toFixed(6));
-            baseLng = Number(pos.coords.longitude.toFixed(6));
-            resolve();
-          },
-          () => resolve(),
-          { timeout: 3500 }
-        );
-      });
+      try {
+        const pos = await requestAccuratePosition();
+        baseLat = Number(pos.latitude.toFixed(6));
+        baseLng = Number(pos.longitude.toFixed(6));
+      } catch {
+        // Gunakan koordinat fallback jika izin lokasi belum diberikan
+      }
 
       const wpId = 'kantor_pusat_demo';
       const wpPayload = {

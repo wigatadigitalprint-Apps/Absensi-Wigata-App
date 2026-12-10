@@ -22,9 +22,12 @@ import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import type {
   AttendanceRecord,
   EmployeeProfile,
-  GpsPositionState,
   Workplace,
 } from '../types/attendance';
+import {
+  getDeviceLocationHelpText,
+  useDeviceGeolocation,
+} from '../hooks/useDeviceGeolocation';
 import {
   calculateClockOutMetrics,
   calculateDistanceMeters,
@@ -59,9 +62,15 @@ export function QrScannerCard({
   const activeWorkplaces = workplaces.filter((w) => w.isActive);
 
   const [now, setNow] = useState<Date>(() => new Date());
-  const [gps, setGps] = useState<GpsPositionState | null>(null);
-  const [gpsError, setGpsError] = useState<string | null>(null);
-  const [gpsLoading, setGpsLoading] = useState<boolean>(true);
+  const {
+    gps,
+    loading: gpsLoading,
+    error: gpsError,
+    permissionState,
+    deviceKind,
+    inIframe,
+    requestGps,
+  } = useDeviceGeolocation();
 
   const [isScanning, setIsScanning] = useState<boolean>(false);
   const [scanError, setScanError] = useState<string | null>(null);
@@ -79,62 +88,6 @@ export function QrScannerCard({
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(timer);
-  }, []);
-
-  // Pelacakan GPS real-time
-  const requestGps = () => {
-    if (!('geolocation' in navigator)) {
-      setGpsError('Perangkat atau browser ini tidak mendukung GPS.');
-      setGpsLoading(false);
-      return;
-    }
-    setGpsLoading(true);
-    setGpsError(null);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setGps({
-          latitude: pos.coords.latitude,
-          longitude: pos.coords.longitude,
-          accuracy: pos.coords.accuracy,
-          timestamp: pos.timestamp,
-        });
-        setGpsLoading(false);
-        setGpsError(null);
-      },
-      (err) => {
-        setGpsLoading(false);
-        if (err.code === err.PERMISSION_DENIED) {
-          setGpsError('Izin lokasi GPS ditolak. Aktifkan izin lokasi di browser agar scan dapat diverifikasi.');
-        } else if (err.code === err.POSITION_UNAVAILABLE) {
-          setGpsError('Sinyal GPS tidak tersedia saat ini. Coba nyalakan lokasi perangkat.');
-        } else {
-          setGpsError('Waktu pencarian GPS habis. Tekan Muat Ulang GPS.');
-        }
-      },
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 10000 }
-    );
-  };
-
-  useEffect(() => {
-    requestGps();
-    if (!('geolocation' in navigator)) return;
-    const watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        setGps({
-          latitude: pos.coords.latitude,
-          longitude: pos.coords.longitude,
-          accuracy: pos.coords.accuracy,
-          timestamp: pos.timestamp,
-        });
-        setGpsError(null);
-        setGpsLoading(false);
-      },
-      () => {
-        // Error ditangani oleh requestGps awal
-      },
-      { enableHighAccuracy: true, maximumAge: 15000 }
-    );
-    return () => navigator.geolocation.clearWatch(watchId);
   }, []);
 
   // Bersihkan kamera saat komponen unmount
@@ -659,13 +612,40 @@ export function QrScannerCard({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer whitespace-nowrap"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${gpsLoading ? 'animate-spin' : ''}`} />
-              <span>Muat Ulang GPS</span>
+              <span>{gps ? 'Muat Ulang GPS' : 'Izinkan GPS'}</span>
             </button>
           </div>
 
-          {gpsError && (
-            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
-              {gpsError}
+          {!gps && !gpsLoading && permissionState !== 'denied' && (
+            <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <span>
+                Ketuk tombol di samping untuk memunculkan permintaan izin lokasi di perangkat ini.
+              </span>
+              <button
+                type="button"
+                onClick={requestGps}
+                className="min-h-[36px] px-3.5 py-1.5 bg-blue-700 text-white font-semibold rounded-lg hover:bg-blue-800 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Aktifkan Lokasi
+              </button>
+            </div>
+          )}
+
+          {(gpsError || permissionState === 'denied') && (
+            <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 space-y-2">
+              <p className="font-semibold">
+                {gpsError || 'Izin lokasi diblokir pada perangkat/browser ini.'}
+              </p>
+              <p className="text-red-700 leading-relaxed">
+                {getDeviceLocationHelpText(deviceKind, inIframe)}
+              </p>
+              <button
+                type="button"
+                onClick={requestGps}
+                className="min-h-[36px] px-3 py-1.5 bg-red-700 text-white font-medium rounded-lg hover:bg-red-800 cursor-pointer whitespace-nowrap"
+              >
+                Coba Izinkan Lokasi Lagi
+              </button>
             </div>
           )}
 

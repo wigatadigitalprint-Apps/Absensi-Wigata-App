@@ -52,6 +52,7 @@ import { WeeklyOvertimeView } from './components/WeeklyOvertimeView';
 import { WorkplaceQrManager } from './components/WorkplaceQrManager';
 import { EmployeeManagerView } from './components/EmployeeManagerView';
 import { RealtimeTodayPanel } from './components/RealtimeTodayPanel';
+import { OfficeQrShowcase } from './components/OfficeQrShowcase';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 
 type AppTab = 'scan' | 'monthly' | 'weekly' | 'workplaces' | 'employees';
@@ -538,7 +539,7 @@ function AttendanceAppShell() {
     { id: 'monthly', label: 'Rekap Bulan', icon: CalendarDays },
     { id: 'weekly', label: 'Lembur Minggu', icon: Clock },
     ...(isAdmin
-      ? [{ id: 'workplaces' as AppTab, label: 'Lokasi & QR', icon: MapPin }]
+      ? [{ id: 'workplaces' as AppTab, label: 'QR Kantor', icon: MapPin }]
       : []),
     { id: 'employees', label: isAdmin ? 'Karyawan' : 'Profil', icon: Users },
   ];
@@ -653,6 +654,22 @@ function AttendanceAppShell() {
         <main className="max-w-6xl w-full mx-auto px-4 lg:px-8 py-6 space-y-6">
           {activeTab === 'scan' && (
             <>
+              {isAdmin && (
+                <OfficeQrShowcase
+                  workplaces={workplaces}
+                  currentUserUid={user.uid}
+                  onOpenManageWorkplaces={() => setActiveTab('workplaces')}
+                  onCreatedWorkplace={(msg) => showToast(msg)}
+                />
+              )}
+              {isAdmin && (
+                <RealtimeTodayPanel
+                  todayRecords={todayAllRecords}
+                  allEmployees={allEmployees}
+                  directoryEntries={directoryEntries}
+                  todayDateKey={todayDateKey}
+                />
+              )}
               <QrScannerCard
                 employee={employee}
                 workplaces={workplaces}
@@ -663,14 +680,6 @@ function AttendanceAppShell() {
                   showToast(msg);
                 }}
               />
-              {isAdmin && (
-                <RealtimeTodayPanel
-                  todayRecords={todayAllRecords}
-                  allEmployees={allEmployees}
-                  directoryEntries={directoryEntries}
-                  todayDateKey={todayDateKey}
-                />
-              )}
             </>
           )}
 
