@@ -1,0 +1,298 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Global Helper Primitives
+    // ---------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedEmail() && (
+        request.auth.token.email == 'wigatadigitalprint@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // ---------------------------------------------------------
+    // Validation Blueprints
+    // ---------------------------------------------------------
+    function isValidAdminMarker(data) {
+      return data.keys().hasAll(['email', 'addedBy', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'addedBy', 'createdAt']) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        isValidId(data.addedBy) && data.addedBy == request.auth.uid &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidEmployee(data) {
+      return data.keys().hasAll([
+          'uid', 'fullName', 'email', 'employeeCode', 'department',
+          'position', 'overtimeHourlyRate', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'fullName', 'email', 'employeeCode', 'department',
+          'position', 'overtimeHourlyRate', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.employeeCode is string && data.employeeCode.size() >= 1 && data.employeeCode.size() <= 40 &&
+        data.department is string && data.department.size() >= 1 && data.department.size() <= 80 &&
+        data.position is string && data.position.size() >= 1 && data.position.size() <= 80 &&
+        data.overtimeHourlyRate is number && data.overtimeHourlyRate >= 0 && data.overtimeHourlyRate <= 10000000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWorkplace(data) {
+      return data.keys().hasAll([
+          'name', 'address', 'latitude', 'longitude', 'radiusMeters', 'qrToken',
+          'shiftStart', 'shiftEnd', 'lateGraceMinutes', 'overtimeThresholdMinutes',
+          'overtimeHourlyRate', 'overtimeMode', 'requireGpsRadius', 'isActive',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'address', 'latitude', 'longitude', 'radiusMeters', 'qrToken',
+          'shiftStart', 'shiftEnd', 'lateGraceMinutes', 'overtimeThresholdMinutes',
+          'overtimeHourlyRate', 'overtimeMode', 'requireGpsRadius', 'isActive',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.address is string && data.address.size() <= 240 &&
+        data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+        data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+        data.radiusMeters is number && data.radiusMeters >= 10 && data.radiusMeters <= 10000 &&
+        data.qrToken is string && data.qrToken.size() >= 6 && data.qrToken.size() <= 64 &&
+        data.qrToken.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.shiftStart is string && data.shiftStart.size() == 5 &&
+        data.shiftStart.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') &&
+        data.shiftEnd is string && data.shiftEnd.size() == 5 &&
+        data.shiftEnd.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') &&
+        data.lateGraceMinutes is number && data.lateGraceMinutes >= 0 && data.lateGraceMinutes <= 180 &&
+        data.overtimeThresholdMinutes is number && data.overtimeThresholdMinutes >= 0 && data.overtimeThresholdMinutes <= 240 &&
+        data.overtimeHourlyRate is number && data.overtimeHourlyRate >= 0 && data.overtimeHourlyRate <= 10000000 &&
+        data.overtimeMode in ['depnaker', 'flat'] &&
+        data.requireGpsRadius is bool &&
+        data.isActive is bool &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAttendanceBase(data) {
+      return isValidId(data.userId) &&
+        data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 120 &&
+        data.employeeCode is string && data.employeeCode.size() >= 1 && data.employeeCode.size() <= 40 &&
+        data.department is string && data.department.size() >= 1 && data.department.size() <= 80 &&
+        isValidId(data.workplaceId) &&
+        data.workplaceName is string && data.workplaceName.size() >= 1 && data.workplaceName.size() <= 120 &&
+        data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^\\d{4}-\\d{2}$') &&
+        data.weekKey is string && data.weekKey.size() == 8 && data.weekKey.matches('^\\d{4}-W\\d{2}$') &&
+        data.clockInAt is timestamp &&
+        data.clockInTimeStr is string && data.clockInTimeStr.size() == 5 &&
+        data.clockInTimeStr.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') &&
+        data.clockInLat is number && data.clockInLat >= -90 && data.clockInLat <= 90 &&
+        data.clockInLng is number && data.clockInLng >= -180 && data.clockInLng <= 180 &&
+        data.clockInAccuracyMeters is number && data.clockInAccuracyMeters >= 0 && data.clockInAccuracyMeters <= 50000 &&
+        data.clockInDistanceMeters is number && data.clockInDistanceMeters >= 0 && data.clockInDistanceMeters <= 20000000 &&
+        data.clockInGpsValid is bool &&
+        data.clockInQrVerified is bool &&
+        data.lateMinutes is number && data.lateMinutes >= 0 && data.lateMinutes <= 1440 &&
+        data.notes is string && data.notes.size() <= 300 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAttendanceClockIn(data) {
+      return data.keys().hasAll([
+          'userId', 'employeeName', 'employeeCode', 'department', 'workplaceId', 'workplaceName',
+          'dateKey', 'monthKey', 'weekKey', 'status', 'clockInAt', 'clockInTimeStr',
+          'clockInLat', 'clockInLng', 'clockInAccuracyMeters', 'clockInDistanceMeters',
+          'clockInGpsValid', 'clockInQrVerified', 'lateMinutes', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'employeeName', 'employeeCode', 'department', 'workplaceId', 'workplaceName',
+          'dateKey', 'monthKey', 'weekKey', 'status', 'clockInAt', 'clockInTimeStr',
+          'clockInLat', 'clockInLng', 'clockInAccuracyMeters', 'clockInDistanceMeters',
+          'clockInGpsValid', 'clockInQrVerified', 'lateMinutes', 'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.status == 'clocked_in' &&
+        isValidAttendanceBase(data);
+    }
+
+    function isValidAttendanceCompleted(data) {
+      return data.keys().hasAll([
+          'userId', 'employeeName', 'employeeCode', 'department', 'workplaceId', 'workplaceName',
+          'dateKey', 'monthKey', 'weekKey', 'status', 'clockInAt', 'clockInTimeStr',
+          'clockInLat', 'clockInLng', 'clockInAccuracyMeters', 'clockInDistanceMeters',
+          'clockInGpsValid', 'clockInQrVerified', 'lateMinutes',
+          'clockOutAt', 'clockOutTimeStr', 'clockOutLat', 'clockOutLng',
+          'clockOutAccuracyMeters', 'clockOutDistanceMeters', 'clockOutGpsValid', 'clockOutQrVerified',
+          'workMinutes', 'regularMinutes', 'overtimeMinutes', 'overtimePay',
+          'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'employeeName', 'employeeCode', 'department', 'workplaceId', 'workplaceName',
+          'dateKey', 'monthKey', 'weekKey', 'status', 'clockInAt', 'clockInTimeStr',
+          'clockInLat', 'clockInLng', 'clockInAccuracyMeters', 'clockInDistanceMeters',
+          'clockInGpsValid', 'clockInQrVerified', 'lateMinutes',
+          'clockOutAt', 'clockOutTimeStr', 'clockOutLat', 'clockOutLng',
+          'clockOutAccuracyMeters', 'clockOutDistanceMeters', 'clockOutGpsValid', 'clockOutQrVerified',
+          'workMinutes', 'regularMinutes', 'overtimeMinutes', 'overtimePay',
+          'notes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.status == 'completed' &&
+        isValidAttendanceBase(data) &&
+        data.clockOutAt is timestamp &&
+        data.clockOutTimeStr is string && data.clockOutTimeStr.size() == 5 &&
+        data.clockOutTimeStr.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$') &&
+        data.clockOutLat is number && data.clockOutLat >= -90 && data.clockOutLat <= 90 &&
+        data.clockOutLng is number && data.clockOutLng >= -180 && data.clockOutLng <= 180 &&
+        data.clockOutAccuracyMeters is number && data.clockOutAccuracyMeters >= 0 && data.clockOutAccuracyMeters <= 50000 &&
+        data.clockOutDistanceMeters is number && data.clockOutDistanceMeters >= 0 && data.clockOutDistanceMeters <= 20000000 &&
+        data.clockOutGpsValid is bool &&
+        data.clockOutQrVerified is bool &&
+        data.workMinutes is number && data.workMinutes >= 0 && data.workMinutes <= 1440 &&
+        data.regularMinutes is number && data.regularMinutes >= 0 && data.regularMinutes <= 1440 &&
+        data.overtimeMinutes is number && data.overtimeMinutes >= 0 && data.overtimeMinutes <= 1440 &&
+        data.overtimePay is number && data.overtimePay >= 0 && data.overtimePay <= 100000000;
+    }
+
+    function isValidAttendance(data) {
+      return isValidAttendanceClockIn(data) || isValidAttendanceCompleted(data);
+    }
+
+    // ---------------------------------------------------------
+    // Collection Rules
+    // ---------------------------------------------------------
+    match /admins/{adminUid} {
+      allow get: if isVerifiedEmail() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(adminUid) && isValidAdminMarker(incoming()) && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(adminUid);
+    }
+
+    match /employees/{employeeUid} {
+      allow get: if isVerifiedEmail() && isValidId(employeeUid) && (request.auth.uid == employeeUid || isAdmin());
+      allow list: if isVerifiedEmail() && (isAdmin() || existing().uid == request.auth.uid);
+      allow create: if isVerifiedEmail() && isValidId(employeeUid) && isValidEmployee(incoming()) &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time &&
+        (
+          (request.auth.uid == employeeUid && incoming().uid == request.auth.uid && incoming().overtimeHourlyRate == 25000) ||
+          isAdmin()
+        );
+      allow update: if isVerifiedEmail() && isValidId(employeeUid) && isValidEmployee(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (request.auth.uid == employeeUid && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'employeeCode', 'department', 'position', 'updatedAt'])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'employeeCode', 'department', 'position', 'overtimeHourlyRate', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(employeeUid);
+    }
+
+    match /workplaces/{workplaceId} {
+      allow get: if isVerifiedEmail() && isValidId(workplaceId) && (isAdmin() || existing().isActive == true);
+      allow list: if isVerifiedEmail() && (isAdmin() || existing().isActive == true);
+      allow create: if isAdmin() && isValidId(workplaceId) && isValidWorkplace(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(workplaceId) && isValidWorkplace(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'address', 'latitude', 'longitude', 'radiusMeters', 'qrToken',
+          'shiftStart', 'shiftEnd', 'lateGraceMinutes', 'overtimeThresholdMinutes',
+          'overtimeHourlyRate', 'overtimeMode', 'requireGpsRadius', 'isActive', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(workplaceId);
+    }
+
+    match /attendanceRecords/{recordId} {
+      allow get: if isVerifiedEmail() && isValidId(recordId) && (isAdmin() || existing().userId == request.auth.uid);
+      allow list: if isVerifiedEmail() && (isAdmin() || existing().userId == request.auth.uid);
+
+      allow create: if isVerifiedEmail() && isValidId(recordId) && isValidAttendance(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/workplaces/$(incoming().workplaceId)) &&
+        get(/databases/$(database)/documents/workplaces/$(incoming().workplaceId)).data.isActive == true &&
+        (
+          (
+            incoming().userId == request.auth.uid &&
+            incoming().status == 'clocked_in' &&
+            incoming().clockInAt == request.time &&
+            incoming().clockInQrVerified == true
+          ) ||
+          isAdmin()
+        );
+
+      allow update: if isVerifiedEmail() && isValidId(recordId) && isValidAttendance(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().workplaceId == existing().workplaceId &&
+        incoming().dateKey == existing().dateKey &&
+        incoming().monthKey == existing().monthKey &&
+        incoming().weekKey == existing().weekKey &&
+        incoming().clockInAt == existing().clockInAt &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            existing().userId == request.auth.uid &&
+            existing().status == 'clocked_in' &&
+            incoming().status == 'completed' &&
+            incoming().clockOutAt == request.time &&
+            incoming().clockOutQrVerified == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'clockOutAt', 'clockOutTimeStr', 'clockOutLat', 'clockOutLng',
+              'clockOutAccuracyMeters', 'clockOutDistanceMeters', 'clockOutGpsValid', 'clockOutQrVerified',
+              'workMinutes', 'regularMinutes', 'overtimeMinutes', 'overtimePay', 'notes', 'updatedAt'
+            ])
+          ) ||
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'employeeName', 'employeeCode', 'department', 'workplaceName',
+              'status', 'clockInTimeStr', 'lateMinutes',
+              'clockOutAt', 'clockOutTimeStr', 'clockOutLat', 'clockOutLng',
+              'clockOutAccuracyMeters', 'clockOutDistanceMeters', 'clockOutGpsValid', 'clockOutQrVerified',
+              'workMinutes', 'regularMinutes', 'overtimeMinutes', 'overtimePay', 'notes', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(recordId);
+    }
+  }
+}

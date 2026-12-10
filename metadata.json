@@ -1,0 +1,6 @@
+{
+  "name": "HadirQR",
+  "description": "Aplikasi absensi karyawan berbasis scan QR Code dan validasi GPS dengan rekap laporan bulanan otomatis, rekap lembur mingguan, dan export Excel.",
+  "requestFramePermissions": ["camera", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
