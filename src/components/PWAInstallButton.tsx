@@ -56,7 +56,7 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
                 </div>
                 <div>
                   <h3 id="pwa-guide-title" className="text-base font-semibold text-slate-900">
-                    Instal HadirQR di HP
+                    Instal Wigata Present di HP
                   </h3>
                   <p className="text-xs text-slate-500">
                     Jalankan seperti aplikasi native dari layar utama ponsel

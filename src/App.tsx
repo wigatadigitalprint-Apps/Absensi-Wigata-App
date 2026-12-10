@@ -429,7 +429,7 @@ function AttendanceAppShell() {
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
         <div className="text-center space-y-3">
           <div className="w-10 h-10 mx-auto rounded-xl bg-blue-700 text-white flex items-center justify-center font-bold">
-            HQ
+            WP
           </div>
           <p className="text-sm text-slate-600">Memuat aplikasi absensi...</p>
         </div>
@@ -442,7 +442,7 @@ function AttendanceAppShell() {
       <div className="min-h-screen bg-slate-50 flex flex-col justify-between p-6">
         <header className="max-w-6xl w-full mx-auto flex items-center justify-between gap-8 py-2">
           <span className="text-xl font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-            HadirQR
+            Wigata Present
           </span>
           <button
             type="button"
@@ -527,7 +527,7 @@ function AttendanceAppShell() {
         </main>
 
         <footer className="max-w-6xl w-full mx-auto text-xs text-slate-400 py-2">
-          HadirQR · Sistem Absensi QR Code, Geofence GPS & Rekap Lembur
+          Wigata Present · Sistem Absensi QR Code, Geofence GPS & Rekap Lembur
         </footer>
       </div>
     );
@@ -553,7 +553,7 @@ function AttendanceAppShell() {
         <div className="space-y-8">
           <div className="px-2">
             <span className="text-xl font-bold tracking-tight text-slate-900">
-              HadirQR
+              Wigata Present
             </span>
           </div>
 
@@ -606,7 +606,7 @@ function AttendanceAppShell() {
         <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 lg:px-8 flex items-center justify-between gap-4 no-print">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="lg:hidden text-base font-bold text-slate-900 whitespace-nowrap shrink-0">
-              HadirQR
+              Wigata Present
             </span>
             <span className="lg:hidden text-slate-300" aria-hidden="true">
               /

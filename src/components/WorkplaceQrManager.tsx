@@ -832,7 +832,7 @@ export function WorkplaceQrManager({
             Kode: HADIRQR:{printWorkplace.qrToken}
           </p>
           <p className="text-xs text-slate-500 mt-2">
-            Scan QR ini menggunakan aplikasi HadirQR untuk Jam Berangkat & Jam Pulang (Radius GPS {printWorkplace.radiusMeters} m).
+            Scan QR ini menggunakan aplikasi Wigata Present untuk Jam Berangkat & Jam Pulang (Radius GPS {printWorkplace.radiusMeters} m).
           </p>
         </div>
       )}

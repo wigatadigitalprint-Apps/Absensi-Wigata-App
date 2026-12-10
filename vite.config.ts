@@ -21,8 +21,8 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'HadirQR — Absensi QR & GPS',
-          short_name: 'HadirQR',
+          name: 'Wigata Present — Absensi QR & GPS',
+          short_name: 'Wigata Pres',
           description:
             'Aplikasi absensi karyawan berbasis scan QR Code dan validasi GPS dengan rekap bulanan, lembur mingguan, dan export Excel.',
           theme_color: '#1D4ED8',
